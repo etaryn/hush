@@ -1,0 +1,47 @@
+{
+  "scenes": [
+    {
+      "id": "title",
+      "narration": "This is Hush. Mouth your words without making a sound. Hush reads your lips with Gemini, and speaks for you in the meeting.",
+      "layout": "title"
+    },
+    {
+      "id": "who",
+      "narration": "Who is it for? People who have lost their voice but can still move their lips: after throat surgery, on voice rest, or with a breathing tube, often with hands that can't type easily. People whose hands and eyes are busy. And anyone who has to stay silent, but still be present. Why not just type? Typing needs your hands and your eyes. Mouthing needs neither.",
+      "layout": "who"
+    },
+    {
+      "id": "idea",
+      "narration": "The idea comes from how people lip-read. A good lip-reader follows the conversation, so they already know roughly what you might say. Hush does the same. It hears the other side of the call, and your lips decide.",
+      "layout": "idea"
+    },
+    {
+      "id": "limits",
+      "narration": "But lip reading is hard. Many sounds look the same on the lips: p, b and m, or f and v. Even trained lip-reading models get about one word in five wrong. In our open-vocabulary tests, Hush got the meaning right about one time in three, and each read takes eight to eleven seconds.",
+      "layout": "limits"
+    },
+    {
+      "id": "bank",
+      "narration": "So this MVP is an honest proof of concept: a small bank of short replies, chosen to look different on the lips, with different syllable counts, lip closures, rounding, and teeth on the lip. The reader decides from your lips alone. It never sees the predicted likelihoods.",
+      "layout": "bank"
+    },
+    {
+      "id": "demointro",
+      "narration": "Here it is, live. Every meeting is freshly written by Gemini, so nothing is rehearsed.",
+      "layout": "demointro"
+    },
+    { "id": "demo1", "clip": "demo1" },
+    { "id": "demo2", "clip": "demo2" },
+    { "id": "demo3", "clip": "demo3" },
+    {
+      "id": "creative",
+      "narration": "A few creative decisions. The thought cloud shows what the conversation suggests you might say, floating around your face. When your lips decide, the other guesses dissolve, and your words decode out of the noise. Each person gets their own Gemini voice. And a live scoreboard counts every read, right or wrong, so the accuracy is on screen.",
+      "layout": "creative"
+    },
+    {
+      "id": "close",
+      "narration": "Hush is a hackathon prototype, not a medical device. But almost everyone can still move their lips. Hush gives them a voice.",
+      "layout": "close"
+    }
+  ]
+}

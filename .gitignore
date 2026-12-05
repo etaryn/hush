@@ -9,3 +9,6 @@ dist/
 *.pdf
 clips-conv/
 clips-conv-v1/
+video/out/
+video/node_modules/
+video/clips/
