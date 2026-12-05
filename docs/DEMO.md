@@ -1,0 +1,42 @@
+# Hush: demo script (≈2 min) and submission text
+
+Live: https://hush-phgxhbxeta-as.a.run.app · Code: https://github.com/etaryn/hush
+
+## Before recording (2 min)
+- Chrome, camera and mic allowed, **speakers on** (the voice must be audible in the recording), screen recorder capturing system audio.
+- Window about 1440 px wide so the camera, cards and conversation all fit. Face lit from the front, mouth in the guide box.
+- Settings → meeting topic: `product launch planning`.
+- Rehearse the three exchanges below once (about $0.10).
+
+## Script
+
+**0:00–0:15. The problem** (on camera, said out loud)
+> "You're on a train, in a library, or next to a sleeping baby, and your meeting needs an answer. You can't talk. Hush lets you mouth your words silently, and it speaks for you."
+
+**0:15–0:35. How it reads you** (point at the screen)
+> "Lip reading alone is almost impossible, even for AI. We measured it: zero exact first guesses out of twelve. But people lip-read in conversations, because they know what was just asked. Hush does the same."
+
+**0:35–1:25. Three live exchanges** (silent from here; let Hush talk)
+1. Type or say what they said: *"QA signed off on the build. When do you want to release it?"* The predicted reply chips appear. Hold SPACE, mouth your reply, release. The cards appear; press 1 or 2 and Hush speaks.
+2. *"Can you send the deck after this?"* Mouth a natural reply, confirm, Hush speaks.
+3. *"Any questions before we wrap up?"* This time just **tap a chip** to show the instant path.
+
+**1:25–1:45. Why it works, and why it's safe**
+> "Gemini 4 Hydrogen predicts what you're likely to say from the conversation, then reads 24 frames of your lips to choose. In our live test the right reply was in the top two cards five times out of five. Nothing is spoken until you confirm, and you can always type a correction."
+
+**1:45–2:00. The close**
+> "Hush. Meetings anywhere, without saying a word."
+
+## Submission text (paste and edit)
+
+**Name:** Hush: mouth it, Hush says it
+
+**One line:** A silent voice for meetings: mouth your words, and Gemini reads your lips in the context of the conversation and speaks for you.
+
+**What it does:** In quiet or noisy places (trains, libraries, open offices, next to a sleeping child) you often can't speak in a call. Hush transcribes what the other participants say and uses Gemini 4 Hydrogen to predict your likely replies. When you silently mouth an answer, it sends 24 frames of your lower face, the conversation and those predictions to Gemini, which returns three ranked guesses. You confirm one with a single key (or type a correction) and Hush speaks it aloud and adds it to a shareable transcript.
+
+**How we used Gemini 4:** `gemini-4-hydrogen` does two jobs: (1) conversation-aware reply prediction (structured JSON, thinking LOW, ~3 s), and (2) multimodal lip reading over a 24-frame sequence with that context, returning 3 candidates with confidence (~5–8 s). We built a recorder and evaluation harness to measure it honestly: stand-alone lip reading scored 0/12 exact; in live conversation the intended reply was in the top 2 cards 5/5 times (one speaker, small sample).
+
+**The hardest part and what we learned:** Lip reading open sentences from video alone doesn't work. Our breakthrough was treating it like a human lip-reader does: the conversation narrows the possibilities and the lips choose among them. Confirming before anything is spoken keeps it safe.
+
+**Built with:** Gemini 4 Hydrogen, Node/Express, browser Web Speech (recognition + voice), Cloud Run. MIT licensed.

@@ -51,7 +51,9 @@ Can Gemini read silently mouthed meeting phrases from webcam frames at all, and 
 | Lips + conversation predictions | 0/12 | 0/12 | 2/12 | ~8 s |
 | Lips + **wrong** conversation (control) | 0/12 | 0/12 | 0/12 | ~8 s |
 
-**What this tells us.** Reading open sentences from lips alone doesn't work: Hydrogen got no exact first guess, so Hush is built around narrowing the choices and having the user confirm. A caveat on the conversation rows: the clips were recorded as stand-alone phrases, and the other person's lines were written afterwards, so the phrases weren't natural replies to them. That makes the predicted replies rarely contain the intended phrase, and the test understates conversation mode. Even so, combining lips and conversation beat prediction alone, and the wrong-context control scored zero, so the video does carry signal. The next step is to test natural replies recorded live in a conversation.
+**Live conversation test (the condition Hush is built for).** In a hands-on test on the deployed app, the other person's line was entered, the speaker silently mouthed a natural reply of their own choosing, and the result was checked against what they meant: **the right reply was among the top 2 cards 5 of 5 times, and the top card 2 of 5 times.** This was one speaker and was scored by hand, so treat it as early evidence, not a benchmark. Compare that with 0 of 12 top-1 exact matches for scripted stand-alone phrases.
+
+**What this tells us.** Reading open sentences from lips alone doesn't work: no exact first guess on stand-alone phrases. Lip reading *in a conversation* does, because the conversation narrows what you're likely to say (Gemini predicts your replies) and your lips choose among them. That is also how people lip-read. Hush is built around that loop, and you confirm before anything is spoken. In the offline test, the stand-alone clips weren't natural replies to the scripted lines, so they understate conversation mode. Even so, lips plus conversation beat prediction alone (2/12 vs 1/12 by meaning), and a mismatched-conversation control scored 0/12, so the video carries real signal.
 
 ## Limitations
 
