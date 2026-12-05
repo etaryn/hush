@@ -6,7 +6,7 @@ import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { PHRASES, DISTRACTORS } from './phrases.js';
 import { subsample } from './lipread.js';
 import { readLips } from './pipeline.js';
-import { BANK, snapToBank } from './bank.js';
+import { BANK, BANK_LIPS, snapToBank } from './bank.js';
 
 const app = express();
 const port = Number(process.env.PORT) || 8090;
@@ -182,12 +182,14 @@ app.post('/api/lipread', express.json({ limit: '12mb' }), async (req: Request, r
       ai: client,
       frames,
       fps: effFps,
-      context,
-      conversational,
-      predictions,
+      // Phrase-bank mode: the reader is blind to the conversation and the predicted likelihoods (lips only).
+      context: bankMode ? '' : context,
+      conversational: bankMode ? false : conversational,
+      predictions: bankMode ? [] : predictions,
       media: devMedia || process.env.HUSH_MEDIA_RES || 'LOW',
       frameDesc,
       closedSet: bankMode ? BANK : undefined,
+      closedSetLips: bankMode ? BANK_LIPS : undefined,
       primary: LIPREAD_MODEL,
       backup: BACKUP_MODEL,
       graceMs: CARBON_GRACE_MS,
@@ -241,7 +243,7 @@ app.post('/api/demo-script', express.json({ limit: '16kb' }), async (_req: Reque
     `Random seed ${seed}: invent a DIFFERENT short online work meeting each time (pick an unexpected team and topic).`,
     'Write 6 things a friendly colleague says to the User, in order, as one natural conversation. Each line must be naturally answerable with exactly one of these phrases:',
     BANK.map((x) => `"${x}"`).join(' | '),
-    'Vary which phrase fits each line (use at least 5 different ones; include a yes/no question, something uncertain, a thank-you moment, a request to wait, something hard to hear). Lines under 20 words. Return the meeting topic and the 6 lines.',
+    'Vary which phrase fits each line (use at least 5 different ones; include a yes/no question, something uncertain, a thank-you moment, a request to wait, something to postpone, an idea to praise). Lines under 20 words. Return the meeting topic and the 6 lines.',
   ].join('\n');
   try {
     const r = await client.models.generateContent({

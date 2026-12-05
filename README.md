@@ -18,7 +18,7 @@ Precedent: assistive apps already read a small fixed set of mouthed phrases for 
 
 ## Phrase-bank mode (default in the demo)
 
-A proof of concept with a closed vocabulary of 10 short replies chosen for distinct lip shapes and lengths: Yes, No, Maybe, Thank you, Sounds good, I'm not sure, Give me a minute, Can you repeat that?, I agree, Let's talk later. Closed sets are how working silent-speech products reach usable accuracy.
+A proof of concept with a closed vocabulary of 8 short replies, each with a different lip signature (syllable count, lip closures, rounding, teeth on lip, tongue between teeth): Yes, No, Maybe, Thank you, Perfect, I'm not sure, Let's talk later, Give me a minute. The reader gets each phrase's lip signature (`src/bank.ts`). **It is blind to the conversation and the predicted likelihoods**, so the choice comes from the lips alone. Closed sets are how working silent-speech products reach usable accuracy.
 
 - **Start demo meeting** asks Gemini to write a fresh, random 6-line meeting, every line answerable from the bank.
 - The **thought cloud** shows the bank phrases sized by how likely each one is given what was just said (the context prior).

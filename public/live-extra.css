@@ -505,3 +505,16 @@ input[type="checkbox"] { accent-color: var(--pink); width: 18px; height: 18px; }
 .verdict { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-top: 12px; font-weight: 700; color: #2a1d6b; }
 .verdict-yes { background: #c9f7d6; }
 .verdict-no { background: #ffd6e0; }
+
+/* Balanced layout: camera left, one right column (voice above, conversation below). */
+@media (min-width: 1100px) {
+  .workspace:not(.settings-open) .right-column { display: flex !important; flex-direction: column; gap: 18px; }
+  .workspace:not(.settings-open) .candidates-panel { flex: 0 0 auto; }
+  .workspace:not(.settings-open) .captions-panel { flex: 1 1 auto; }
+  .workspace:not(.settings-open) .captions-list { height: auto !important; min-height: 220px; max-height: calc(100vh - 560px); }
+}
+.bank-strip { justify-content: center; padding: 10px 12px; border-radius: 14px; background: rgba(255,255,255,.6); border: 2px dashed rgba(42,29,107,.35); }
+.bank-label { flex-basis: 100%; text-align: center; }
+@media (min-width: 1100px) {
+  .workspace:not(.settings-open) .right-column > .panel { width: 100%; max-width: none; align-self: stretch; box-sizing: border-box; }
+}
