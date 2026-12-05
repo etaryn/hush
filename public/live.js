@@ -440,6 +440,8 @@ async function sendLipreadRequest(capturedFrames) {
         phrasebook,
         conversation: getConversationTail(10),
         predictions: [...predictions],
+        predictionScores: [...predictionScores],
+        bank: bankMode,
         durationS: lastCaptureStats.durationS,
         mouthOpenings: devOpts.syllableHint ? lastCaptureStats.mouthOpenings : undefined,
         dev: { vote: devOpts.vote, rerank: devOpts.rerank, media: devOpts.hiRes ? 'HIGH' : undefined },
@@ -474,6 +476,7 @@ async function sendLipreadRequest(capturedFrames) {
     if (top && !gated) {
       confirmText(top);
       showSaid(top, data.latencyMs);
+      if (bankMode) askVerdict(top);
     } else {
       renderIdle();
       showToast(gated ? "Didn't catch that clearly - please mouth it again" : "Couldn't read that - try again");
@@ -735,7 +738,20 @@ function scheduleNextThem() {
   demoTimer = setTimeout(nextThem, 1400);
 }
 
-function startDemo() {
+async function startDemo() {
+  if (bankMode) {
+    setStatus('writing a fresh meeting...', 'reading');
+    try {
+      const r = await fetch('/api/demo-script', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const d = await r.json();
+      if (r.ok && Array.isArray(d.lines) && d.lines.length) {
+        DEMO_SCRIPT.splice(0, DEMO_SCRIPT.length, ...d.lines);
+        if (d.topic) topicInput.value = d.topic;
+      }
+    } catch {
+      /* fall back to the built-in script */
+    }
+  }
   demoActive = true;
   demoIdx = -1;
   if (!topicInput.value.trim()) topicInput.value = 'product launch planning';
@@ -938,6 +954,7 @@ async function fetchPredictions() {
       body: JSON.stringify({
         conversation,
         topic: topicInput.value.trim(),
+        bank: bankMode,
       }),
     });
 
@@ -1709,3 +1726,97 @@ function resolveCloud(text) {
     }
   }, 40);
 }
+
+
+// ---------------------------------------------------------------------------
+// Phrase-bank mode (proof of concept): a small closed vocabulary + live accuracy scoreboard.
+// ---------------------------------------------------------------------------
+const BANK_KEY = 'hush.bank.v1';
+let bankMode = localStorage.getItem(BANK_KEY) !== '0';
+let bankPhrases = [];
+let score = { right: 0, total: 0 };
+let verdictOpen = false;
+
+const bankStrip = document.createElement('div');
+bankStrip.className = 'bank-strip';
+decodeEl.after(bankStrip);
+
+const scorePill = document.createElement('span');
+scorePill.className = 'score-pill';
+document.getElementById('status-pill')?.after(scorePill);
+
+function renderBankStrip() {
+  bankStrip.hidden = !bankMode;
+  scorePill.hidden = !bankMode;
+  bankStrip.innerHTML = '';
+  const label = document.createElement('span');
+  label.className = 'bank-label';
+  label.textContent = `Phrase bank \u00b7 proof of concept \u00b7 ${bankPhrases.length} phrases`;
+  bankStrip.appendChild(label);
+  bankPhrases.forEach((p) => {
+    const chip = document.createElement('span');
+    chip.className = 'bank-chip';
+    chip.textContent = p;
+    bankStrip.appendChild(chip);
+  });
+  renderScore();
+}
+
+function renderScore() {
+  scorePill.textContent = score.total ? `read right ${score.right}/${score.total} (${Math.round((100 * score.right) / score.total)}%)` : 'read right 0/0';
+}
+
+function askVerdict() {
+  verdictOpen = true;
+  const box = document.createElement('div');
+  box.className = 'verdict';
+  const q = document.createElement('span');
+  q.textContent = 'Was that what you mouthed?';
+  const yes = document.createElement('button');
+  yes.type = 'button';
+  yes.className = 'btn verdict-yes';
+  yes.textContent = '\u2713 Right (1)';
+  const no = document.createElement('button');
+  no.type = 'button';
+  no.className = 'btn verdict-no';
+  no.textContent = '\u2717 Wrong (2)';
+  yes.addEventListener('click', () => recordVerdict(true));
+  no.addEventListener('click', () => recordVerdict(false));
+  box.append(q, yes, no);
+  candidatesAreaEl.appendChild(box);
+}
+
+function recordVerdict(ok) {
+  if (!verdictOpen) return;
+  verdictOpen = false;
+  score.total += 1;
+  if (ok) score.right += 1;
+  renderScore();
+  candidatesAreaEl.querySelector('.verdict')?.remove();
+  scorePill.classList.remove('bump');
+  void scorePill.offsetWidth;
+  scorePill.classList.add('bump');
+}
+
+document.addEventListener('keydown', (e) => {
+  if (!verdictOpen || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  if (e.key === '1') { recordVerdict(true); e.preventDefault(); e.stopImmediatePropagation(); }
+  if (e.key === '2') { recordVerdict(false); e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
+
+// Settings toggle.
+const bankToggleLabel = document.createElement('label');
+bankToggleLabel.className = 'checkbox-field';
+bankToggleLabel.innerHTML = '<input id="bank-toggle" type="checkbox"> <span>Phrase-bank mode (proof of concept)</span>';
+document.getElementById('test-voice-btn')?.before(bankToggleLabel);
+const bankToggle = document.getElementById('bank-toggle');
+bankToggle.checked = bankMode;
+bankToggle.addEventListener('change', () => {
+  bankMode = bankToggle.checked;
+  localStorage.setItem(BANK_KEY, bankMode ? '1' : '0');
+  score = { right: 0, total: 0 };
+  renderBankStrip();
+});
+
+fetch('/api/bank').then((r) => r.json()).then((d) => { bankPhrases = d.bank || []; renderBankStrip(); }).catch(() => {});
+renderBankStrip();

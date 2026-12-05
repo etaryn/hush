@@ -27,6 +27,8 @@ export async function lipread(opts: {
   hints?: string;
   /** Replaces "N consecutive frames (at F fps)" e.g. for keyframes. */
   frameDesc?: string;
+  /** Phrase-bank mode: the reply is exactly one phrase of this list. */
+  closedSet?: string[];
 }): Promise<LipreadResult> {
   const { ai, model, frames, fps, context } = opts;
   const mr = opts.mediaResolution?.toUpperCase();
@@ -34,7 +36,9 @@ export async function lipread(opts: {
 
   let prompt = `These are ${opts.frameDesc ?? `${frames.length} consecutive frames (at ${fps} fps)`} of the lower face of a person silently mouthing a short English sentence (no audio). Your job is to transcribe EXACTLY what they mouthed. Return the 3 most likely sentences, most likely first, with confidence 0-1 that reflects how well the LIP MOVEMENTS support it. Always return plausible spoken sentences (never describe the images or refuse); if unsure, give low confidence.`;
   if (opts.hints) prompt += ` ${opts.hints}`;
-  if (context && opts.conversational) {
+  if (opts.closedSet?.length) {
+    prompt += `\nThe person mouthed EXACTLY ONE of these phrases: ${opts.closedSet.map((b) => `"${b}"`).join(' | ')}.\n${context ?? ''}\nDecide from the LIP EVIDENCE: number of syllables/mouth openings, lip closures (p/b/m), rounding (o/w/oo), teeth on lip (f/v), wide spread (ee/y). The conversation likelihoods are only a prior for close calls. Every candidate must be copied verbatim from the list.`;
+  } else if (context && opts.conversational) {
     prompt += `
 ${context}
 The lips are the evidence; the conversation is only a prior. Use it to choose between words that look alike on the lips (e.g. p/b/m, f/v, t/d/n) and to fill gaps, never to override clear lip evidence. Do not output a likely reply merely because it fits the conversation: only rank it first if its syllable count and mouth shapes (lip closures for p/b/m, rounding for o/w/oo, teeth on lip for f/v, wide spread for ee) match the frames. If the lips say something unexpected, transcribe that.`;

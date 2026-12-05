@@ -494,3 +494,14 @@ input[type="checkbox"] { accent-color: var(--pink); width: 18px; height: 18px; }
   animation: said-pop 280ms cubic-bezier(.2,1.6,.4,1) both;
 }
 @media (prefers-reduced-motion: reduce) { .thought { animation: none !important; } }
+
+/* Phrase-bank mode */
+.bank-strip { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 2px 10px; }
+.bank-strip[hidden], .score-pill[hidden] { display: none !important; }
+.bank-label { font-family: var(--hand, 'Gochi Hand', cursive); color: #e2457d; font-size: 1.05rem; margin-right: 4px; }
+.bank-chip { padding: 3px 10px; border-radius: 999px; background: #fff; border: 2px solid #2a1d6b; font-weight: 700; font-size: .85rem; color: #2a1d6b; }
+.score-pill { padding: 8px 14px; border-radius: 999px; background: #c9f7d6; border: 2.5px solid #2a1d6b; font-weight: 800; color: #14532d; box-shadow: 3px 4px 0 #2a1d6b; }
+.score-pill.bump { animation: said-pop 320ms cubic-bezier(.2,1.6,.4,1) both; }
+.verdict { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-top: 12px; font-weight: 700; color: #2a1d6b; }
+.verdict-yes { background: #c9f7d6; }
+.verdict-no { background: #ffd6e0; }

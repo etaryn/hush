@@ -24,6 +24,7 @@ export interface PipelineOptions {
   durationS?: number;
   mouthOpenings?: number;
   frameDesc?: string;
+  closedSet?: string[];
 }
 
 export interface ScoredCandidate extends LipreadCandidate {
@@ -71,7 +72,7 @@ export async function readLips(o: PipelineOptions): Promise<PipelineResult> {
   const debug: PipelineResult['debug'] = { voted: false, reranked: false, hints };
 
   const run = (model: string) =>
-    lipread({ ai: o.ai, model, frames: o.frames, fps: o.fps, context: o.context, conversational: o.conversational, mediaResolution: media, hints, frameDesc: o.frameDesc }).then((r) => {
+    lipread({ ai: o.ai, model, frames: o.frames, fps: o.fps, context: o.context, conversational: o.conversational, mediaResolution: media, hints, frameDesc: o.frameDesc, closedSet: o.closedSet }).then((r) => {
       cost += r.inputTokens * PRICE.in + r.outputTokens * PRICE.out;
       return { model, candidates: clean(r.candidates), ms: Date.now() - t0 };
     });

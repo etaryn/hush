@@ -16,6 +16,17 @@ Speed is the other promise: people mouth at speaking pace (about 150 words per m
 
 Precedent: assistive apps already read a small fixed set of mouthed phrases for voiceless ICU patients (see `docs/RESEARCH.md`). Hush's bet is that **conversation context** lets this extend beyond fixed phrase lists. Hush is a hackathon prototype, not a medical device.
 
+## Phrase-bank mode (default in the demo)
+
+A proof of concept with a closed vocabulary of 10 short replies chosen for distinct lip shapes and lengths: Yes, No, Maybe, Thank you, Sounds good, I'm not sure, Give me a minute, Can you repeat that?, I agree, Let's talk later. Closed sets are how working silent-speech products reach usable accuracy.
+
+- **Start demo meeting** asks Gemini to write a fresh, random 6-line meeting, every line answerable from the bank.
+- The **thought cloud** shows the bank phrases sized by how likely each one is given what was just said (the context prior).
+- The lip reader must choose exactly one bank phrase. Your lips decide; the context only breaks close calls.
+- After each read, press **1** (right) or **2** (wrong). The **"read right X/Y"** counter shows live accuracy on camera.
+
+Open vocabulary (any sentence) is one toggle away in Settings.
+
 ## The idea
 
 On its own, lip reading is weak. Many sounds look the same on the lips (p/b/m, f/v, t/d/n), and in our Phase 0 test Gemini read isolated phrases poorly. People who lip-read well use **context**: they know what was just said, so they already have a short list of likely replies, and the lips only have to choose between them.

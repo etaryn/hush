@@ -6,6 +6,7 @@ import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { PHRASES, DISTRACTORS } from './phrases.js';
 import { subsample } from './lipread.js';
 import { readLips } from './pipeline.js';
+import { BANK, snapToBank } from './bank.js';
 
 const app = express();
 const port = Number(process.env.PORT) || 8090;
@@ -171,6 +172,8 @@ app.post('/api/lipread', express.json({ limit: '12mb' }), async (req: Request, r
   const frameDesc = kf
     ? `${frames.length} keyframes (in time order, chosen at the moments the mouth shape changes most) from a ${Number(kf.durationS) || '?'} s high-resolution capture`
     : undefined;
+  const bankMode = (b as { bank?: unknown }).bank === true;
+  const bankPrior = (b as { predictionScores?: unknown }).predictionScores;
   const devMedia = typeof dev.media === 'string' && ['LOW', 'MEDIUM', 'HIGH'].includes(dev.media) ? dev.media : undefined;
   const durationS = Number((b as { durationS?: unknown }).durationS) || undefined;
   const mouthOpenings = Number((b as { mouthOpenings?: unknown }).mouthOpenings) || undefined;
@@ -184,6 +187,7 @@ app.post('/api/lipread', express.json({ limit: '12mb' }), async (req: Request, r
       predictions,
       media: devMedia || process.env.HUSH_MEDIA_RES || 'LOW',
       frameDesc,
+      closedSet: bankMode ? BANK : undefined,
       primary: LIPREAD_MODEL,
       backup: BACKUP_MODEL,
       graceMs: CARBON_GRACE_MS,
@@ -192,6 +196,14 @@ app.post('/api/lipread', express.json({ limit: '12mb' }), async (req: Request, r
       durationS: durationS && durationS < 30 ? durationS : undefined,
       mouthOpenings: mouthOpenings && mouthOpenings < 60 ? Math.round(mouthOpenings) : undefined,
     });
+    if (bankMode) {
+      // Snap every candidate onto the bank and drop duplicates / off-list outputs.
+      const seen = new Set<string>();
+      r.candidates = r.candidates
+        .map((c) => ({ ...c, text: snapToBank(c.text) ?? '' }))
+        .filter((c) => c.text && !seen.has(c.text) && seen.add(c.text));
+    }
+    void bankPrior;
     sessionCostUSD += r.costUSD;
     console.log(`lipread model=${r.model} ${r.latencyMs} ms voted=${r.debug.voted} reranked=${r.debug.reranked} top="${r.candidates[0]?.text ?? ''}" ${r.costUSD.toFixed(4)}`);
     res.json({ candidates: r.candidates, latencyMs: r.latencyMs, frames: frames.length, costUSD: r.costUSD, sessionCostUSD, model: r.model, debug: r.debug });
@@ -219,6 +231,39 @@ app.post('/api/evalclip', express.json({ limit: '40mb' }), async (req: Request, 
   res.json({ ok: true, id });
 });
 
+// ---- Phrase-bank demo: a fresh, random meeting each time, answerable with bank phrases ----
+app.get('/api/bank', (_req: Request, res: Response) => res.json({ bank: BANK }));
+app.post('/api/demo-script', express.json({ limit: '16kb' }), async (_req: Request, res: Response) => {
+  const client = guard(res);
+  if (!client) return;
+  const seed = Math.floor(Math.random() * 1e6);
+  const prompt = [
+    `Random seed ${seed}: invent a DIFFERENT short online work meeting each time (pick an unexpected team and topic).`,
+    'Write 6 things a friendly colleague says to the User, in order, as one natural conversation. Each line must be naturally answerable with exactly one of these phrases:',
+    BANK.map((x) => `"${x}"`).join(' | '),
+    'Vary which phrase fits each line (use at least 5 different ones; include a yes/no question, something uncertain, a thank-you moment, a request to wait, something hard to hear). Lines under 20 words. Return the meeting topic and the 6 lines.',
+  ].join('\n');
+  try {
+    const r = await client.models.generateContent({
+      model: BACKUP_MODEL,
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      config: {
+        responseMimeType: 'application/json',
+        responseJsonSchema: { type: 'object', properties: { topic: { type: 'string' }, lines: { type: 'array', items: { type: 'string' } } }, required: ['topic', 'lines'] },
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        temperature: 1.2,
+      },
+    });
+    const parsed = JSON.parse(r.text ?? '{}') as { topic?: unknown; lines?: unknown };
+    const lines = list(parsed.lines, 6, 200);
+    if (lines.length < 3) throw new Error('too few lines');
+    res.json({ topic: str(parsed.topic, 120), lines });
+  } catch (err) {
+    console.error('demo-script failed:', String((err as Error)?.message ?? err).slice(0, 200));
+    res.status(502).json({ error: 'demo script failed' });
+  }
+});
+
 // ---- Predict the user's likely next replies from the conversation ----
 const PREDICT_SCHEMA = {
   type: 'object',
@@ -236,7 +281,16 @@ app.post('/api/predict', express.json({ limit: '64kb' }), async (req: Request, r
   const client = guard(res);
   if (!client) return;
   const topic = str(b.topic, 200);
-  const prompt = [
+  const bankMode = (b as { bank?: unknown }).bank === true;
+  const prompt = bankMode
+    ? [
+        'A person in an online meeting cannot speak aloud and will silently mouth ONE phrase from this bank:',
+        BANK.map((x) => `"${x}"`).join(' | '),
+        topic ? `Meeting topic: ${topic}.` : '',
+        `Conversation so far (oldest first): ${fmtTurns(conversation)}`,
+        'For EVERY bank phrase, give the probability p (0-1) that it is the reply they choose next. Copy each phrase verbatim. Sort most likely first.',
+      ].filter(Boolean).join('\n')
+    : [
     'You help a person in an online work meeting who cannot speak aloud (they are in a quiet place) and will silently mouth their reply.',
     topic ? `Meeting topic: ${topic}.` : '',
     `Conversation so far (oldest first): ${fmtTurns(conversation)}`,
