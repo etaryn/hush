@@ -1,6 +1,6 @@
 # Hush
 
-**Mouth it. Hush says it.** Hush is a lip-reading voice proxy for online meetings. If you're in a library, a quiet office or a loud cafe, you can silently mouth a sentence at your webcam. Hush reads your lips with Gemini and shows its 3 best guesses. You confirm one (or type a correction), and Hush speaks it into the meeting and adds it to a captions panel you can screen-share.
+**Mouth it. Hush says it.** Hush is a lip-reading voice proxy for online meetings. If you're in a library, a quiet office or a loud cafe, you can silently mouth a sentence at your webcam. Hush reads your lips with Gemini, using the conversation so far as context, and speaks it into the meeting and adds it to a captions panel you can screen-share.
 
 ## The idea
 
@@ -11,10 +11,11 @@ Hush does the same thing. It listens to the **other side** of the conversation, 
 ## How it works
 
 1. **Hear them.** The browser's speech recognition (Web Speech API) transcribes what the other participants say through your speakers, or you can type or paste it. Their lines appear as left-hand bubbles. Recognition pauses while Hush is speaking, so it doesn't transcribe itself.
-2. **Predict you.** Each time they finish a line, `POST /api/predict` sends the conversation to `gemini-4-hydrogen`, which returns 6 short replies you might give. These appear as **Likely replies** chips. Click one and it is spoken immediately, with no lip reading at all.
+2. **Predict you (hidden).** Each time they finish a line, `POST /api/predict` sends the conversation to `gemini-4-hydrogen`, which returns 6 short replies you might give. These are never shown as a menu. They are silent context for the lip reader.
 3. **Mouth it.** Hold SPACE (or the button) and silently mouth your reply. The browser keeps a fixed lower-face crop (the guide box) at 12 fps, and Gemini receives up to 24 frames plus the last thing they said, the earlier conversation, the predicted replies and a generic meeting phrasebook as a fallback. The prompt asks the model to use the lips to choose between the predictions, or to read freely if none fit. An optional *Auto* mode starts and ends an utterance from mouth-motion energy.
-4. **Confirm.** Press 1/2/3 or click a candidate (candidates that match a prediction are marked *predicted*). Esc discards it, or you can type a correction. A top candidate with confidence ≥ 0.8 is confirmed automatically after 1.5 s.
-5. **Speak.** The confirmed text is spoken with your **browser's built-in voice** (Web Speech API `speechSynthesis`; you can pick the voice and rate) and added to the conversation panel as a right-hand bubble. That panel works as live captions you can screen-share or pop out.
+4. **Speak.** Hush speaks the best read aloud straight away in a natural **Gemini TTS** voice (`gemini-3.8-flash-tts` via `POST /api/speak`, WAV 24 kHz; the browser voice is an automatic fallback) (the "Hush said" panel) and adds it to the conversation panel as a right-hand bubble. That panel works as live captions you can screen-share or pop out.
+
+**Demo meeting.** **▶ Start demo meeting** plays a scripted colleague in a second voice. You reply silently to each line, and the meeting moves on after Hush speaks.
 
 Privacy: frames go only to the Gemini API for reading. The live app does not store them.
 
@@ -53,13 +54,13 @@ Can Gemini read silently mouthed meeting phrases from webcam frames at all, and 
 
 **Live conversation test (the condition Hush is built for).** In a hands-on test on the deployed app, the other person's line was entered, the speaker silently mouthed a natural reply of their own choosing, and the result was checked against what they meant: **the right reply was among the top 2 cards 5 of 5 times, and the top card 2 of 5 times.** This was one speaker and was scored by hand, so treat it as early evidence, not a benchmark. Compare that with 0 of 12 top-1 exact matches for scripted stand-alone phrases.
 
-**What this tells us.** Reading open sentences from lips alone doesn't work: no exact first guess on stand-alone phrases. Lip reading *in a conversation* does, because the conversation narrows what you're likely to say (Gemini predicts your replies) and your lips choose among them. That is also how people lip-read. Hush is built around that loop, and you confirm before anything is spoken. In the offline test, the stand-alone clips weren't natural replies to the scripted lines, so they understate conversation mode. Even so, lips plus conversation beat prediction alone (2/12 vs 1/12 by meaning), and a mismatched-conversation control scored 0/12, so the video carries real signal.
+**What this tells us.** Reading open sentences from lips alone doesn't work: no exact first guess on stand-alone phrases. Lip reading *in a conversation* does, because the conversation narrows what you're likely to say (Gemini predicts your replies) and your lips choose among them. That is also how people lip-read. Hush is built around that loop. In the offline test, the stand-alone clips weren't natural replies to the scripted lines, so they understate conversation mode. Even so, lips plus conversation beat prediction alone (2/12 vs 1/12 by meaning), and a mismatched-conversation control scored 0/12, so the video carries real signal.
 
 ## Limitations
 
-- Lip reading is hard, even for people. Expect it to work well for short, common phrases, especially ones in the phrasebook, and poorly for open vocabulary. That's why you always confirm before anything is spoken. Conversation prediction is what makes it usable.
+- Lip reading is hard, even for people. Expect it to work well for short, common phrases, especially ones in the phrasebook, and poorly for open vocabulary. Conversation prediction is what makes it usable. Hush speaks its best read without asking you to confirm, so the top guess is sometimes wrong (2 of 5 in the live test).
 - The crop is a fixed box, not face tracking, so keep your mouth inside the guide.
-- The voice comes from the browser. Gemini TTS was probed but no TTS-capable model was available to this API key.
+- Speech adds about 3–4 s (Gemini TTS) after the lip read. The text shows on screen as soon as it's read.
 
 ## License
 

@@ -223,6 +223,55 @@ app.post('/api/predict', express.json({ limit: '64kb' }), async (req: Request, r
   }
 });
 
+// Gemini text-to-speech: speaks what Hush read from your lips (and the demo colleague) in a natural voice.
+// Returns audio/wav (verified: RIFF, 24 kHz mono 16-bit). The client falls back to the browser voice on any error.
+const TTS_MODEL = process.env.HUSH_TTS_MODEL || 'gemini-3.8-flash-tts';
+const TTS_VOICES = new Set(['Kore', 'Puck', 'Charon', 'Aoede', 'Fenrir', 'Zephyr', 'Leda', 'Orus']);
+app.post('/api/speak', express.json({ limit: '16kb' }), async (req: Request, res: Response) => {
+  const b = (req.body ?? {}) as { text?: unknown; voice?: unknown };
+  const text = typeof b.text === 'string' ? b.text.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 300) : '';
+  const voice = typeof b.voice === 'string' && TTS_VOICES.has(b.voice) ? b.voice : 'Kore';
+  if (!text) {
+    res.status(400).json({ error: 'text required' });
+    return;
+  }
+  if (!process.env.GEMINI_API_KEY) {
+    res.status(500).json({ error: 'GEMINI_API_KEY not configured' });
+    return;
+  }
+  if (++calls > MAX_CALLS) {
+    res.status(429).json({ error: 'Demo call limit reached on this server' });
+    return;
+  }
+  const t0 = Date.now();
+  try {
+    // Direct v1beta REST call (verified by probe): the SDK's default API version rejects speechConfig.
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${TTS_MODEL}:generateContent`, {
+      method: 'POST',
+      headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: `Say this naturally, in a calm, friendly meeting tone: ${text}` }] }],
+        generationConfig: {
+          responseModalities: ['AUDIO'],
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
+        },
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!r.ok) throw new Error(`TTS HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    const j = (await r.json()) as { candidates?: { content?: { parts?: { inlineData?: { data?: string; mimeType?: string } }[] } }[] };
+    const part = j.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
+    if (!part?.inlineData?.data) throw new Error('no audio returned');
+    const audio = Buffer.from(part.inlineData.data, 'base64');
+    res.set('Content-Type', part.inlineData.mimeType || 'audio/wav');
+    res.set('X-Hush-Tts-Ms', String(Date.now() - t0));
+    res.send(audio);
+  } catch (err) {
+    console.error('[speak] failed:', (err as Error)?.message);
+    res.status(502).json({ error: 'TTS failed' });
+  }
+});
+
 app.listen(port, () => {
   console.log(`Hush listening at http://localhost:${port}`);
 });

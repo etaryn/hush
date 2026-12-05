@@ -176,7 +176,76 @@ function populateVoices() {
   voiceSelect.selectedIndex = preferredIndex;
 }
 
+// Gemini TTS (server /api/speak) with the browser voice as an automatic fallback.
+let currentAudio = null;
+const ttsCache = new Map();
+function geminiVoice() {
+  return document.getElementById('gemini-voice')?.value || 'Kore';
+}
+function fetchTts(text, voice) {
+  const key = voice + '|' + text;
+  if (!ttsCache.has(key)) {
+    const p = fetch('/api/speak', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, voice }),
+    }).then((r) => {
+      if (!r.ok) throw new Error('tts ' + r.status);
+      return r.blob();
+    });
+    p.catch(() => ttsCache.delete(key));
+    ttsCache.set(key, p);
+  }
+  return ttsCache.get(key);
+}
+async function playTts(text, voice) {
+  const blob = await fetchTts(text, voice);
+  const url = URL.createObjectURL(blob);
+  await new Promise((resolve, reject) => {
+    const a = new Audio(url);
+    currentAudio = a;
+    a.onended = () => resolve();
+    a.onerror = () => reject(new Error('audio playback failed'));
+    a.play().catch(reject);
+  }).finally(() => {
+    URL.revokeObjectURL(url);
+    if (currentAudio && currentAudio.src === url) currentAudio = null;
+  });
+}
+function stopAudio() {
+  if (currentAudio) {
+    currentAudio.pause();
+    currentAudio = null;
+  }
+  window.speechSynthesis?.cancel();
+}
+
 function speakText(text, onDone) {
+  if (!speakCheckbox.checked || !text) {
+    onDone?.();
+    return;
+  }
+  const voice = geminiVoice();
+  if (voice === 'browser') {
+    browserSpeak(text, onDone);
+    return;
+  }
+  stopAudio();
+  setStatus('speaking', 'speaking');
+  pauseMicForSpeech();
+  playTts(text, voice)
+    .then(() => {
+      if (!isCapturing) setStatus('camera ready', 'idle');
+      resumeMicAfterSpeech();
+      onDone?.();
+    })
+    .catch(() => {
+      resumeMicAfterSpeech();
+      browserSpeak(text, onDone);
+    });
+}
+
+function browserSpeak(text, onDone) {
   if (!speakCheckbox.checked || !('speechSynthesis' in window) || !text) {
     onDone?.();
     return;
@@ -330,6 +399,13 @@ async function sendLipreadRequest(capturedFrames) {
   setStatus('reading lips...', 'reading');
   renderSkeleton();
   latencyLabelEl.textContent = '';
+
+  // The conversation is the context that makes lip reading work: give in-flight predictions up to 5 s to land.
+  const waitStart = Date.now();
+  while (predictBusy && Date.now() - waitStart < 5000) {
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  if (seq !== requestSeq) return;
 
   const phrasebook = phrasebookInput.value
     .split('\n')
@@ -570,7 +646,23 @@ function pickThemVoice() {
   return others.find((v) => /male|david|daniel|guy|george|uk english/i.test(v.name)) || others[0] || null;
 }
 
+function themGeminiVoice() {
+  return geminiVoice() === 'Puck' ? 'Charon' : 'Puck';
+}
+
 function speakThem(text, onDone) {
+  if (geminiVoice() !== 'browser') {
+    stopAudio();
+    pauseMicForSpeech();
+    playTts(text, themGeminiVoice())
+      .then(() => { resumeMicAfterSpeech(); onDone?.(); })
+      .catch(() => { resumeMicAfterSpeech(); browserSpeakThem(text, onDone); });
+    return;
+  }
+  browserSpeakThem(text, onDone);
+}
+
+function browserSpeakThem(text, onDone) {
   if (!('speechSynthesis' in window)) { onDone?.(); return; }
   const synth = window.speechSynthesis;
   synth.cancel();
@@ -606,6 +698,9 @@ function nextThem() {
   setStatus('they are talking...', 'listening');
   speakThem(line, () => {
     if (demoActive && !isCapturing) setStatus('your turn - mouth your reply', 'idle');
+    // Prefetch only the next line (one TTS call at a time keeps prediction and lip reading fast).
+    const next = DEMO_SCRIPT[demoIdx + 1];
+    if (next && geminiVoice() !== 'browser') fetchTts(next, themGeminiVoice()).catch(() => {});
   });
 }
 
@@ -627,10 +722,15 @@ function stopDemo() {
   demoActive = false;
   if (demoTimer) clearTimeout(demoTimer);
   demoTimer = null;
-  window.speechSynthesis?.cancel();
+  stopAudio();
   updateDemoButton();
   if (!isCapturing) setStatus('camera ready', 'idle');
 }
+
+// Warm the colleague's first line so the demo starts instantly.
+setTimeout(() => {
+  if (geminiVoice() !== 'browser') fetchTts(DEMO_SCRIPT[0], themGeminiVoice()).catch(() => {});
+}, 1500);
 
 document.getElementById('demo-toggle')?.addEventListener('click', () => (demoActive ? stopDemo() : startDemo()));
 
@@ -764,7 +864,10 @@ function renderPredictions(isLoading = false) {
   });
 }
 
+let predictBusy = false; // true from a new 'them' line until its predictions land (lip reading waits briefly for them)
+
 function schedulePredictions() {
+  predictBusy = true;
   if (predictDebounceTimer) {
     clearTimeout(predictDebounceTimer);
     predictDebounceTimer = null;
@@ -821,6 +924,7 @@ async function fetchPredictions() {
   } finally {
     if (seq === predictSeq) {
       predictAbortController = null;
+      predictBusy = false;
     }
   }
 }

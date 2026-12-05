@@ -149,7 +149,20 @@
           </label>
 
           <label class="field">
-            <span class="field-label">Voice</span>
+            <span class="field-label">Hush voice (Gemini TTS)</span>
+            <select id="gemini-voice" class="input">
+              <option value="Kore" selected>Kore (Gemini)</option>
+              <option value="Puck">Puck (Gemini)</option>
+              <option value="Charon">Charon (Gemini)</option>
+              <option value="Aoede">Aoede (Gemini)</option>
+              <option value="Fenrir">Fenrir (Gemini)</option>
+              <option value="Zephyr">Zephyr (Gemini)</option>
+              <option value="browser">Browser voice (offline fallback)</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span class="field-label">Browser fallback voice</span>
             <select id="voice-select" class="input"></select>
           </label>
 
@@ -169,7 +182,7 @@
     </main>
 
     <footer class="footer">
-      Voice: your browser's built-in speech synthesis. Lip reading: Gemini. Video frames are sent only to Gemini for reading and are not stored.
+      Voice: Gemini text-to-speech (browser voice as fallback). Lip reading: Gemini. Video frames are sent only to Gemini for reading and are not stored.
     </footer>
   </div>
 
