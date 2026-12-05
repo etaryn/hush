@@ -72,6 +72,18 @@ The live app reads with Carbon and races Hydrogen as a backstop: Carbon's answer
 
 None of the intended replies were among the predicted replies (0/8), so these hits come from the lips, not from echoing predictions. Model confidence was poorly calibrated: correct reads were sometimes scored 0.10 and wrong ones 0.7. For that reason the confidence gate is off by default.
 
+### Keyframes vs uniform frames (6 hi-res in-conversation clips, 30 fps / 640 px capture, voting on)
+`scripts/eval-keyframes.ts` tests every option on the same saved frames.
+
+| Frames sent | Exact top-1 | Same meaning | Median latency | Cost/read |
+|---|---|---|---|---|
+| 24 uniform @ LOW (default) | 1/6 | 2/6 | 10.8 s | $0.020 |
+| 12 motion-selected keyframes @ HIGH | 1/6 | 2/6 | 10.5 s | $0.042 |
+| 12 uniform @ HIGH | 1/6 | 3/6 | 10.5 s | $0.038 |
+| 12 keyframes @ MEDIUM | 1/6 | 2/6 | 10.5 s | $0.020 |
+
+Sharper or better-chosen frames gave no measurable gain, and latency is dominated by the model, not the frame count. The remaining errors are word-level ambiguity, where different replies look alike on the lips (e.g. "Let's ship it on Friday" was read as "Let's aim for tomorrow morning"), not image quality. The default stays at 24 low-res frames. Keyframes remain a developer option.
+
 ## Limitations
 
 - Lip reading is hard, even for people. Expect it to work well for short, common phrases, especially ones in the phrasebook, and poorly for open vocabulary. Conversation prediction is what makes it usable. Hush speaks its best read without asking you to confirm, so the top guess is sometimes wrong (2 of 5 in the live test).
