@@ -23,7 +23,7 @@ Live: https://hush-phgxhbxeta-as.a.run.app · Code: https://github.com/etaryn/hu
 4. "Soft launch first, or go big on day one?" → **"Soft launch first."**
 
 **1:25–1:45. Why it works, and why it's safe**
-> "Gemini 4 Hydrogen predicts what you're likely to say from the conversation, then reads 24 frames of your lips to choose. On recorded clips, Gemini 4 Carbon got the right reply in its top three 8 times out of 12, against 2 for lips alone with a smaller model. The conversation never appears as a menu. It's silent context that narrows what Hush listens for, so you just talk."
+> "Gemini predicts what you're likely to say from the conversation, then reads 24 frames of your lips to choose. On recorded clips, Gemini 4 Carbon got the right reply in its top three 8 times out of 12, against 2 for Gemini 4 Hydrogen given the same context. The conversation never appears as a menu. It's silent context that narrows what Hush listens for, so you just talk."
 
 **1:45–2:00. The close**
 > "Hush. Meetings anywhere, without saying a word."

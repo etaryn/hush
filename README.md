@@ -51,6 +51,10 @@ Can Gemini read silently mouthed meeting phrases from webcam frames at all, and 
 | Conversation only, no video (prediction) | 0/12 | 0/12 | 1/12 | ~3 s |
 | Lips + conversation predictions | 0/12 | 0/12 | 2/12 | ~8 s |
 | Lips + **wrong** conversation (control) | 0/12 | 0/12 | 0/12 | ~8 s |
+| **Gemini 4 Carbon**, lips + phrasebook, low-res frames (2 runs) | 3–4/12 | **8/12** | – | median 7–8 s, slow tail up to ~30 s |
+| Gemini 4 Hydrogen, same setup | 2/12 | 2/12 | – | median ~8 s |
+
+The live app reads with Carbon and races Hydrogen as a backstop: Carbon's answer is used if it arrives within 9 s, otherwise whichever finishes first (`scripts/eval-speed.ts`).
 
 **Live conversation test (the condition Hush is built for).** In a hands-on test on the deployed app, the other person's line was entered, the speaker silently mouthed a natural reply of their own choosing, and the result was checked against what they meant: **the right reply was among the top 2 cards 5 of 5 times, and the top card 2 of 5 times.** This was one speaker and was scored by hand, so treat it as early evidence, not a benchmark. Compare that with 0 of 12 top-1 exact matches for scripted stand-alone phrases.
 
