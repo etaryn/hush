@@ -5,7 +5,8 @@ import path from 'node:path';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { PHRASES, DISTRACTORS } from './phrases.js';
 import { subsample } from './lipread.js';
-import { readLips } from './pipeline.js';
+import { readLips, buildHints } from './pipeline.js';
+import { bankRead } from './bankread.js';
 import { BANK, BANK_LIPS, snapToBank } from './bank.js';
 
 const app = express();
@@ -167,7 +168,7 @@ app.post('/api/lipread', express.json({ limit: '12mb' }), async (req: Request, r
         history.length ? `Lines the speaker said most recently: ${history.map((h) => `"${h}"`).join(' ')}` : '',
         `Candidate phrasebook: ${phrasebook.join(' | ')}`,
       ].filter(Boolean).join('. ');
-  const dev = (b as { dev?: { vote?: unknown; rerank?: unknown; media?: unknown } }).dev ?? {};
+  const dev = (b as { dev?: { vote?: unknown; rerank?: unknown; media?: unknown; fastBank?: unknown } }).dev ?? {};
   const kf = (b as { keyframes?: { total?: unknown; durationS?: unknown } }).keyframes;
   const frameDesc = kf
     ? `${frames.length} keyframes (in time order, chosen at the moments the mouth shape changes most) from a ${Number(kf.durationS) || '?'} s high-resolution capture`
@@ -178,6 +179,28 @@ app.post('/api/lipread', express.json({ limit: '12mb' }), async (req: Request, r
   const durationS = Number((b as { durationS?: unknown }).durationS) || undefined;
   const mouthOpenings = Number((b as { mouthOpenings?: unknown }).mouthOpenings) || undefined;
   try {
+    // Phrase-bank fast path: one Hydrogen call with a forced choice from the bank (same answers as the two-model vote
+    // on 12/12 saved clips, median 6.2 s vs 8.4 s; scripts/eval-bank.ts). HUSH_FAST_BANK=0 or dev.fastBank=false disables it.
+    const fastBank = bankMode && (typeof dev.fastBank === 'boolean' ? dev.fastBank : process.env.HUSH_FAST_BANK !== '0');
+    if (fastBank) {
+      const f = await bankRead({
+        ai: client,
+        model: BACKUP_MODEL,
+        frames,
+        fps: effFps,
+        media: devMedia || process.env.HUSH_MEDIA_RES || 'LOW',
+        hints: buildHints(durationS && durationS < 30 ? durationS : undefined, mouthOpenings && mouthOpenings < 60 ? Math.round(mouthOpenings) : undefined),
+      });
+      const costUSD = f.inputTokens * PRICE.in + f.outputTokens * PRICE.out;
+      sessionCostUSD += costUSD;
+      const candidates = [
+        { text: f.choice, confidence: f.confidence, predicted: false },
+        ...(f.second ? [{ text: f.second, confidence: Math.max(0, Math.min(f.confidence, 1 - f.confidence)), predicted: false }] : []),
+      ];
+      console.log(`lipread fast-bank model=${BACKUP_MODEL} ${f.latencyMs} ms top="${f.choice}" ${costUSD.toFixed(4)}`);
+      res.json({ candidates, latencyMs: f.latencyMs, frames: frames.length, costUSD, sessionCostUSD, model: `${BACKUP_MODEL} fast-bank`, debug: { fastBank: true } });
+      return;
+    }
     const r = await readLips({
       ai: client,
       frames,

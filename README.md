@@ -25,6 +25,8 @@ A proof of concept with a closed vocabulary of 8 short replies, each with a diff
 - The lip reader must choose exactly one bank phrase. Your lips decide; the context only breaks close calls.
 - After each read, press **1** (right) or **2** (wrong). The **"read right X/Y"** counter shows live accuracy on camera.
 
+**Fast reader.** Phrase-bank reads use one Gemini 4 Hydrogen call that must answer with one of the 8 phrases (an enum in the response schema), instead of the two-model vote. They also no longer wait for the conversation predictions, which the reader never sees. On the 12 saved phrase-bank clips (`scripts/eval-bank.ts`) the fast reader chose the same phrase as the two-model vote on 12/12, with a median of 6.2 s against 8.4 s for the model call alone. In the app, release-to-voice fell from about 11 s to about 6 s. Those clips have no ground-truth labels yet, so this shows the answers are unchanged, not that they are correct. Eval mode now prompts a bank phrase to mouth, so labelled clips can measure accuracy. `HUSH_FAST_BANK=0` restores the vote.
+
 Open vocabulary (any sentence) is one toggle away in Settings.
 
 ## The idea

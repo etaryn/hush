@@ -416,7 +416,8 @@ async function sendLipreadRequest(capturedFrames) {
 
   // The conversation is the context that makes lip reading work: give in-flight predictions up to 5 s to land.
   const waitStart = Date.now();
-  while (predictBusy && Date.now() - waitStart < 5000) {
+  // Phrase-bank reads are blind to predictions, so they never wait for them.
+  while (!bankMode && predictBusy && Date.now() - waitStart < 5000) {
     await new Promise((r) => setTimeout(r, 150));
   }
   if (seq !== requestSeq) return;
@@ -1520,11 +1521,25 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+// Labelled eval clips: in phrase-bank mode, cycle through the bank (shuffled per round) so every phrase gets recorded.
+let evalBankN = 0;
+const evalBankOrder = [];
+function evalTarget() {
+  if (typeof bankMode !== 'undefined' && bankMode) {
+    if (!bankPhrases.length) return '';
+    const round = Math.floor(evalBankN / bankPhrases.length);
+    if (!evalBankOrder[round]) evalBankOrder[round] = [...bankPhrases].sort(() => Math.random() - 0.5);
+    return evalBankOrder[round][evalBankN % bankPhrases.length];
+  }
+  return demoActive && demoIdx >= 0 ? DEMO_REPLIES[demoIdx] || '' : '';
+}
+
 function updateIntendedHint() {
   const box = devPanel.querySelector('.dev-intended');
-  const show = devOpts.show && devOpts.saveClips && demoActive && demoIdx >= 0 && DEMO_REPLIES[demoIdx];
+  const target = evalTarget();
+  const show = devOpts.show && devOpts.saveClips && target;
   box.hidden = !show;
-  if (show) box.textContent = `Eval mode: mouth exactly "${DEMO_REPLIES[demoIdx]}"`;
+  if (show) box.textContent = `Eval mode: mouth exactly "${target}"`;
 }
 setInterval(updateIntendedHint, 500);
 
@@ -1559,12 +1574,15 @@ function renderDevRead(data, gated, capturedFrames) {
   raw('Carbon', d.primary);
   raw('Hydrogen', d.backup);
 
-  if (devOpts.saveClips && demoActive && DEMO_REPLIES[demoIdx]) {
+  const evalIntended = evalTarget();
+  if (devOpts.saveClips && evalIntended) {
+    if (bankMode) evalBankN += 1;
     fetch('/api/evalclip', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        intended: DEMO_REPLIES[demoIdx],
+        intended: evalIntended,
+        bank: bankMode,
         frames: capturedFrames,
         fps: devOpts.hiRes ? 30 : FPS,
         hiRes: !!devOpts.hiRes,
@@ -1732,8 +1750,8 @@ function resolveCloud(text) {
 // Phrase-bank mode (proof of concept): a small closed vocabulary + live accuracy scoreboard.
 // ---------------------------------------------------------------------------
 const BANK_KEY = 'hush.bank.v1';
-let bankMode = localStorage.getItem(BANK_KEY) !== '0';
-let bankPhrases = [];
+var bankMode = localStorage.getItem(BANK_KEY) !== '0';
+var bankPhrases = [];
 let score = { right: 0, total: 0 };
 let verdictOpen = false;
 
