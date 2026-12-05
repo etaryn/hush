@@ -2,7 +2,7 @@ import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { PHRASES, DISTRACTORS } from './phrases.js';
 import { lipread, subsample } from './lipread.js';
 
@@ -103,41 +103,68 @@ let sessionCostUSD = 0;
 let calls = 0;
 const MAX_CALLS = Number(process.env.HUSH_MAX_CALLS) || 1000; // per-instance spend guard
 
+const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max).replace(/\s+/g, ' ').trim() : '');
+const list = (v: unknown, n: number, max: number) => (Array.isArray(v) ? v.map((x) => str(x, max)).filter(Boolean).slice(-n) : []);
+interface Turn { who: 'them' | 'me'; text: string }
+const turns = (v: unknown, n: number): Turn[] =>
+  Array.isArray(v)
+    ? v
+        .map((t) => ({ who: (t as Turn)?.who === 'me' ? 'me' : 'them', text: str((t as Turn)?.text, 300) }) as Turn)
+        .filter((t) => t.text)
+        .slice(-n)
+    : [];
+const fmtTurns = (ts: Turn[]) => ts.map((t) => `${t.who === 'me' ? 'User' : 'Them'}: "${t.text}"`).join(' ');
+function guard(res: Response): GoogleGenAI | null {
+  if (!process.env.GEMINI_API_KEY) {
+    res.status(500).json({ error: 'GEMINI_API_KEY not configured' });
+    return null;
+  }
+  if (++calls > MAX_CALLS) {
+    res.status(429).json({ error: 'Demo call limit reached on this server' });
+    return null;
+  }
+  ai ??= new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  return ai;
+}
+
 app.get('/healthz', (_req: Request, res: Response) => {
   res.json({ ok: true, model: LIPREAD_MODEL, hasKey: Boolean(process.env.GEMINI_API_KEY) });
 });
 
 app.post('/api/lipread', express.json({ limit: '12mb' }), async (req: Request, res: Response) => {
-  const b = (req.body ?? {}) as { frames?: unknown; fps?: unknown; topic?: unknown; history?: unknown; phrasebook?: unknown };
+  const b = (req.body ?? {}) as { frames?: unknown; fps?: unknown; topic?: unknown; history?: unknown; phrasebook?: unknown; conversation?: unknown; predictions?: unknown };
   if (!Array.isArray(b.frames) || b.frames.length < 4 || b.frames.length > 240 || !b.frames.every((f) => typeof f === 'string' && f.length < 400_000)) {
     res.status(400).json({ error: 'Need 4-240 base64 JPEG frames' });
     return;
   }
-  if (!process.env.GEMINI_API_KEY) {
-    res.status(500).json({ error: 'GEMINI_API_KEY not configured' });
-    return;
-  }
-  if (++calls > MAX_CALLS) {
-    res.status(429).json({ error: 'Demo call limit reached on this server' });
-    return;
-  }
-  ai ??= new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  const client = guard(res);
+  if (!client) return;
   const fps = typeof b.fps === 'number' && b.fps > 0 && b.fps <= 60 ? b.fps : 12;
-  const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max).replace(/\s+/g, ' ').trim() : '');
-  const list = (v: unknown, n: number, max: number) => (Array.isArray(v) ? v.map((x) => str(x, max)).filter(Boolean).slice(-n) : []);
   const topic = str(b.topic, 200);
   const history = list(b.history, 5, 200);
   const phrasebook = [...new Set([...list(b.phrasebook, 40, 120), ...PHRASES.map((p) => p.text), ...DISTRACTORS])];
   const frames = subsample(b.frames as string[], 24);
   // Effective fps after subsampling keeps the timing information honest.
   const effFps = Math.round((fps * frames.length) / (b.frames as string[]).length * 10) / 10;
-  const context = [
-    'Online work meeting' + (topic ? ` about: ${topic}` : ''),
-    history.length ? `Lines the speaker said most recently: ${history.map((h) => `"${h}"`).join(' ')}` : '',
-    `Candidate phrasebook: ${phrasebook.join(' | ')}`,
-  ].filter(Boolean).join('. ');
+  const conversation = turns(b.conversation, 10);
+  const predictions = list(b.predictions, 8, 160);
+  const lastThem = [...conversation].reverse().find((t) => t.who === 'them');
+  const conversational = Boolean(lastThem || predictions.length);
+  const context = conversational
+    ? [
+        'Setting: online work meeting' + (topic ? ` about: ${topic}` : '') + '.',
+        lastThem ? `The other person just said: "${lastThem.text}".` : '',
+        conversation.length > 1 ? `Earlier conversation: ${fmtTurns(conversation.slice(0, -1))}.` : '',
+        predictions.length ? `Likely replies (predicted from the conversation, may be wrong): ${predictions.map((p) => `"${p}"`).join(' | ')}.` : '',
+        `Generic meeting phrasebook (secondary): ${phrasebook.join(' | ')}.`,
+      ].filter(Boolean).join('\n')
+    : [
+        'Online work meeting' + (topic ? ` about: ${topic}` : ''),
+        history.length ? `Lines the speaker said most recently: ${history.map((h) => `"${h}"`).join(' ')}` : '',
+        `Candidate phrasebook: ${phrasebook.join(' | ')}`,
+      ].filter(Boolean).join('. ');
   try {
-    const r = await lipread({ ai, model: LIPREAD_MODEL, frames, fps: effFps, context, mediaResolution: process.env.HUSH_MEDIA_RES || 'MEDIUM' });
+    const r = await lipread({ ai: client, conversational, model: LIPREAD_MODEL, frames, fps: effFps, context, mediaResolution: process.env.HUSH_MEDIA_RES || 'MEDIUM' });
     const costUSD = r.inputTokens * PRICE.in + r.outputTokens * PRICE.out;
     sessionCostUSD += costUSD;
     console.log(`lipread ${frames.length} frames in=${r.inputTokens} out=${r.outputTokens} ${Math.round(r.latencyMs)} ms ${costUSD.toFixed(4)} (session ${sessionCostUSD.toFixed(3)})`);
@@ -149,6 +176,50 @@ app.post('/api/lipread', express.json({ limit: '12mb' }), async (req: Request, r
   } catch (err: unknown) {
     console.error('lipread failed:', String((err as Error)?.message ?? err).slice(0, 300));
     res.status(502).json({ error: 'Lip-reading request failed' });
+  }
+});
+
+// ---- Predict the user's likely next replies from the conversation ----
+const PREDICT_SCHEMA = {
+  type: 'object',
+  properties: { predictions: { type: 'array', items: { type: 'string' } } },
+  required: ['predictions'],
+};
+
+app.post('/api/predict', express.json({ limit: '64kb' }), async (req: Request, res: Response) => {
+  const b = (req.body ?? {}) as { conversation?: unknown; topic?: unknown };
+  const conversation = turns(b.conversation, 10);
+  if (!conversation.length) {
+    res.status(400).json({ error: 'conversation is empty' });
+    return;
+  }
+  const client = guard(res);
+  if (!client) return;
+  const topic = str(b.topic, 200);
+  const prompt = [
+    'You help a person in an online work meeting who cannot speak aloud (they are in a quiet place) and will silently mouth their reply.',
+    topic ? `Meeting topic: ${topic}.` : '',
+    `Conversation so far (oldest first): ${fmtTurns(conversation)}`,
+    'Predict the 6 most likely things the User will say next, in their own voice: short (2-10 words), natural spoken English, diverse in intent (agree, disagree, ask, answer with a plausible specific, defer, acknowledge). Most likely first. No quotes, no speaker labels.',
+  ].filter(Boolean).join('\n');
+  const t0 = performance.now();
+  try {
+    const r = await client.models.generateContent({
+      model: LIPREAD_MODEL,
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      config: { responseMimeType: 'application/json', responseJsonSchema: PREDICT_SCHEMA, thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
+    });
+    const latencyMs = Math.round(performance.now() - t0);
+    const u = r.usageMetadata;
+    const costUSD = (u?.promptTokenCount ?? 0) * PRICE.in + ((u?.candidatesTokenCount ?? 0) + (u?.thoughtsTokenCount ?? 0)) * PRICE.out;
+    sessionCostUSD += costUSD;
+    const parsed = JSON.parse(r.text ?? '{}') as { predictions?: unknown };
+    const predictions = [...new Set(list(parsed.predictions, 6, 160))];
+    console.log(`predict ${conversation.length} turns -> ${predictions.length} in ${latencyMs} ms ${costUSD.toFixed(4)}`);
+    res.json({ predictions, latencyMs, costUSD, sessionCostUSD });
+  } catch (err: unknown) {
+    console.error('predict failed:', String((err as Error)?.message ?? err).slice(0, 300));
+    res.status(502).json({ error: 'Prediction request failed' });
   }
 });
 

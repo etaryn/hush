@@ -2,12 +2,19 @@
 
 **Mouth it. Hush says it.** Hush is a lip-reading voice proxy for online meetings. If you're in a library, a quiet office or a loud cafe, you can silently mouth a sentence at your webcam. Hush reads your lips with Gemini and shows its 3 best guesses. You confirm one (or type a correction), and Hush speaks it into the meeting and adds it to a captions panel you can screen-share.
 
+## The idea
+
+On its own, lip reading is weak. Many sounds look the same on the lips (p/b/m, f/v, t/d/n), and in our Phase 0 test Gemini read isolated phrases poorly. People who lip-read well use **context**: they know what was just said, so they already have a short list of likely replies, and the lips only have to choose between them.
+
+Hush does the same thing. It listens to the **other side** of the conversation, predicts what **you** are likely to say next (the way an LLM predicts the next turn) and uses those predictions to narrow down the lip read.
+
 ## How it works
 
-1. **Capture.** The browser keeps a fixed crop of the lower face (the on-screen guide box) at 12 fps while you hold SPACE (or the button). An optional *Auto* mode starts and ends an utterance from mouth-motion energy (frame differences inside the box).
-2. **Read.** The server sends up to 24 evenly spaced JPEG frames to `gemini-4-hydrogen` (thinking level LOW) with context: the meeting topic, your last 5 confirmed lines and a phrasebook (built-in meeting phrases plus your own). It returns 3 candidates with confidence, as structured JSON.
-3. **Confirm.** Press 1/2/3 or click a candidate. Esc discards it, or you can type a correction. If the top candidate has confidence ≥ 0.8, it is confirmed automatically after 1.5 s unless you intervene.
-4. **Speak.** The confirmed text is spoken with your **browser's built-in voice** (Web Speech API `speechSynthesis`; you can pick the voice and rate) and added to the captions. Route the browser's audio into your meeting app with a virtual audio cable, or just share the captions window.
+1. **Hear them.** The browser's speech recognition (Web Speech API) transcribes what the other participants say through your speakers, or you can type or paste it. Their lines appear as left-hand bubbles. Recognition pauses while Hush is speaking, so it doesn't transcribe itself.
+2. **Predict you.** Each time they finish a line, `POST /api/predict` sends the conversation to `gemini-4-hydrogen`, which returns 6 short replies you might give. These appear as **Likely replies** chips. Click one and it is spoken immediately, with no lip reading at all.
+3. **Mouth it.** Hold SPACE (or the button) and silently mouth your reply. The browser keeps a fixed lower-face crop (the guide box) at 12 fps, and Gemini receives up to 24 frames plus the last thing they said, the earlier conversation, the predicted replies and a generic meeting phrasebook as a fallback. The prompt asks the model to use the lips to choose between the predictions, or to read freely if none fit. An optional *Auto* mode starts and ends an utterance from mouth-motion energy.
+4. **Confirm.** Press 1/2/3 or click a candidate (candidates that match a prediction are marked *predicted*). Esc discards it, or you can type a correction. A top candidate with confidence ≥ 0.8 is confirmed automatically after 1.5 s.
+5. **Speak.** The confirmed text is spoken with your **browser's built-in voice** (Web Speech API `speechSynthesis`; you can pick the voice and rate) and added to the conversation panel as a right-hand bubble. That panel works as live captions you can screen-share or pop out.
 
 Privacy: frames go only to the Gemini API for reading. The live app does not store them.
 
@@ -31,9 +38,24 @@ Can Gemini read silently mouthed meeting phrases from webcam frames at all, and 
 
 `deploy/deploy-image.sh` builds the Docker image, pushes it to Artifact Registry and deploys the `hush` service to `asia-southeast1`. It reads `GEMINI_API_KEY` from the Secret Manager secret `gemini-api-key`. The container listens on `$PORT`. The deployed service runs with the recorder disabled (`ENABLE_RECORDER=0`) and a per-instance call cap (`HUSH_MAX_CALLS`).
 
+## Measured accuracy
+
+12 clips of one speaker silently mouthing meeting phrases, recorded with the built-in recorder (`/recorder`, local only), gemini-4-hydrogen, 24 frames per clip. Scripts: `npm run eval`, `scripts/eval-convo.ts`, `scripts/judge-meaning.ts` (an LLM judge decides whether the top guess carries the same message). It's a small sample, so read these as signals, not benchmarks.
+
+| Condition | Top-1 exact | Top-3 exact | Same meaning (top-1) | Latency |
+|---|---|---|---|---|
+| Lips only | 0/12 | 0/12 | – | ~11 s |
+| Lips + phrasebook | 0/12 | 3/12 | – | ~9 s |
+| Lips + phrasebook, high-res frames | 2/12 | 3/12 | 3/12 | ~13 s |
+| Conversation only, no video (prediction) | 0/12 | 0/12 | 1/12 | ~3 s |
+| Lips + conversation predictions | 0/12 | 0/12 | 2/12 | ~8 s |
+| Lips + **wrong** conversation (control) | 0/12 | 0/12 | 0/12 | ~8 s |
+
+**What this tells us.** Reading open sentences from lips alone doesn't work: Hydrogen got no exact first guess, so Hush is built around narrowing the choices and having the user confirm. A caveat on the conversation rows: the clips were recorded as stand-alone phrases, and the other person's lines were written afterwards, so the phrases weren't natural replies to them. That makes the predicted replies rarely contain the intended phrase, and the test understates conversation mode. Even so, combining lips and conversation beat prediction alone, and the wrong-context control scored zero, so the video does carry signal. The next step is to test natural replies recorded live in a conversation.
+
 ## Limitations
 
-- Lip reading is hard, even for people. Expect it to work well for short, common phrases, especially ones in the phrasebook, and poorly for open vocabulary. That's why you always confirm before anything is spoken.
+- Lip reading is hard, even for people. Expect it to work well for short, common phrases, especially ones in the phrasebook, and poorly for open vocabulary. That's why you always confirm before anything is spoken. Conversation prediction is what makes it usable.
 - The crop is a fixed box, not face tracking, so keep your mouth inside the guide.
 - The voice comes from the browser. Gemini TTS was probed but no TTS-capable model was available to this API key.
 

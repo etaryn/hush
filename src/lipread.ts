@@ -21,13 +21,17 @@ export async function lipread(opts: {
   context?: string;
   /** LOW | MEDIUM | HIGH; omitted = model default. */
   mediaResolution?: string;
+  /** Context contains predicted replies from the conversation (live app). */
+  conversational?: boolean;
 }): Promise<LipreadResult> {
   const { ai, model, frames, fps, context } = opts;
   const mr = opts.mediaResolution?.toUpperCase();
   const mediaResolution = mr === 'LOW' ? MediaResolution.MEDIA_RESOLUTION_LOW : mr === 'MEDIUM' ? MediaResolution.MEDIA_RESOLUTION_MEDIUM : mr === 'HIGH' ? MediaResolution.MEDIA_RESOLUTION_HIGH : undefined;
 
   let prompt = `These are ${frames.length} consecutive frames (at ${fps} fps) of the lower face of a person silently mouthing a short English sentence (no audio). Read their lips. Return the 3 most likely sentences, most likely first, with confidence 0-1. Always return plausible spoken sentences (never describe the images or refuse); if unsure, give low confidence.`;
-  if (context) {
+  if (context && opts.conversational) {
+    prompt += ` ${context}\nUse the lip movements to pick among the likely replies, or read freely if none fit. If a likely reply matches the lip movements (syllable count, lip closures for p/b/m, rounding for o/w, teeth for f/v), rank it first with high confidence. The generic phrasebook is a secondary list.`;
+  } else if (context) {
     prompt += ` Context: ${context}. The sentence is likely, but not guaranteed, to be from the phrasebook.`;
   }
 

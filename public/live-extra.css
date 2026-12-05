@@ -389,3 +389,35 @@ input[type="checkbox"] { accent-color: var(--pink); width: 18px; height: 18px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- Conversation bubbles (them left / me right) ---------- */
+.chat-bubble {
+  border: 2px solid var(--ink);
+  font-weight: 600;
+  animation: hush-bubble 0.3s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+.chat-bubble.them {
+  background: #ffffff;
+  color: var(--ink);
+  border-radius: 16px 16px 16px 4px;
+}
+.chat-bubble.me {
+  background: var(--sun);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  border-radius: 16px 16px 4px 16px;
+  box-shadow: 3px 3px 0 var(--ink);
+}
+.chat-bubble .bubble-header,
+.chat-bubble .bubble-who,
+.chat-bubble.me .bubble-who {
+  color: var(--ink-soft);
+}
+.chat-bubble .bubble-time { font-family: var(--hand); font-weight: 400; }
+
+/* Wide screens: candidates and conversation side by side so everything fits above the fold for the demo. */
+@media (min-width: 1200px) {
+  .workspace:not(.settings-open) .right-column { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+  .workspace:not(.settings-open) .captions-list { height: calc(100vh - 330px); min-height: 260px; }
+  .candidates-area { min-height: 150px; }
+}

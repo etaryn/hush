@@ -76,6 +76,15 @@
             <span id="latency-label" class="latency-label"></span>
           </div>
 
+          <div id="predictions-strip" class="predictions-strip" hidden>
+            <div class="predictions-header">
+              <span class="predictions-title">Likely replies</span>
+              <span id="predictions-loading" class="predictions-loading" hidden>predicting...</span>
+              <span class="predictions-hint">Click to say it now - or just mouth it</span>
+            </div>
+            <div id="predictions-chips" class="predictions-chips"></div>
+          </div>
+
           <div id="candidates-area" class="candidates-area" aria-live="polite">
             <div class="idle-state">
               <p>Hold <kbd>SPACE</kbd> and silently mouth a sentence</p>
@@ -93,15 +102,31 @@
           </form>
         </section>
 
-        <section class="panel captions-panel" aria-label="Live captions">
+        <section class="panel captions-panel" aria-label="Live conversation">
           <div class="panel-header">
-            <h2 class="panel-title">Captions</h2>
+            <h2 class="panel-title">Conversation</h2>
             <div class="panel-actions">
               <button id="popout-btn" type="button" class="btn btn-ghost btn-sm">Pop out captions</button>
               <button id="copy-btn" type="button" class="btn btn-ghost btn-sm">Copy transcript</button>
             </div>
           </div>
-          <div id="captions-list" class="captions-list" aria-live="polite"></div>
+          <div id="captions-list" class="captions-list" aria-live="polite">
+            <div id="conversation-empty" class="conversation-empty">
+              1. Let Hush hear the other side (Listen, or type what they said). 2. Pick a likely reply - or silently mouth your answer and hold SPACE.
+            </div>
+          </div>
+          <form id="them-form" class="them-form">
+            <input
+              id="them-input"
+              type="text"
+              class="input"
+              placeholder="What did they say? (type or paste, Enter)"
+              autocomplete="off"
+            />
+            <button id="listen-btn" type="button" class="btn btn-ghost listen-btn" aria-pressed="false">
+              Listen
+            </button>
+          </form>
         </section>
       </div>
 

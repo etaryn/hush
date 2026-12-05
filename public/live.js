@@ -28,6 +28,13 @@ const correctionForm = document.getElementById('correction-form');
 const correctionInput = document.getElementById('correction-input');
 
 const captionsListEl = document.getElementById('captions-list');
+const conversationEmptyEl = document.getElementById('conversation-empty');
+const themForm = document.getElementById('them-form');
+const themInput = document.getElementById('them-input');
+const listenBtn = document.getElementById('listen-btn');
+const predictionsStripEl = document.getElementById('predictions-strip');
+const predictionsLoadingEl = document.getElementById('predictions-loading');
+const predictionsChipsEl = document.getElementById('predictions-chips');
 const popoutBtn = document.getElementById('popout-btn');
 const copyBtn = document.getElementById('copy-btn');
 
@@ -63,12 +70,26 @@ let frames = [];
 let candidates = [];
 let captions = [];
 let history = [];
+let predictions = [];
+let predictionsStale = false;
 let sessionCostUSD = 0;
 
 let requestSeq = 0;
 let activeAbortController = null;
 let autoConfirmTimer = null;
 let autoConfirmRaf = null;
+
+let predictDebounceTimer = null;
+let predictSeq = 0;
+let predictAbortController = null;
+let interimBubbleEl = null;
+
+// Speech recognition (other side) state
+const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+let recognition = null;
+let micEnabled = false;
+let micPaused = false;
+let micResumeTimer = null;
 
 // Auto mode state
 let autoMonitorTimer = null;
@@ -167,11 +188,14 @@ function speakText(text) {
   utterance.rate = Number(rateSlider.value) || 1.0;
 
   setStatus('speaking', 'speaking');
+  pauseMicForSpeech();
   utterance.onend = () => {
     if (!isCapturing) setStatus('camera ready', 'idle');
+    resumeMicAfterSpeech();
   };
   utterance.onerror = () => {
     if (!isCapturing) setStatus('camera ready', 'idle');
+    resumeMicAfterSpeech();
   };
   synth.speak(utterance);
 }
@@ -318,6 +342,8 @@ async function sendLipreadRequest(capturedFrames) {
         topic: topicInput.value.trim(),
         history: history.slice(-5),
         phrasebook,
+        conversation: getConversationTail(10),
+        predictions: [...predictions],
       }),
     });
 
@@ -431,6 +457,12 @@ function renderCandidates() {
     pctEl.textContent = `${pct}%`;
 
     meta.append(bar, pctEl);
+    if (isPredictedMatch(cand.text)) {
+      const predBadge = document.createElement('span');
+      predBadge.className = 'predicted-badge';
+      predBadge.textContent = 'predicted';
+      meta.appendChild(predBadge);
+    }
     main.append(textEl, meta);
     btn.append(badge, main);
 
@@ -476,9 +508,14 @@ function confirmText(text) {
   if (!clean) return;
 
   cancelAutoConfirm();
-  appendCaption(clean);
+  appendCaption(clean, 'me');
   history.push(clean);
   if (history.length > 5) history = history.slice(-5);
+
+  if (predictions.length > 0) {
+    predictionsStale = true;
+    renderPredictions();
+  }
 
   speakText(clean);
   renderIdle();
@@ -495,25 +532,308 @@ function formatTime(date = new Date()) {
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
-function appendCaption(text) {
-  const entry = { text, time: formatTime() };
-  captions.push(entry);
+function getConversationTail(limit = captions.length) {
+  return captions.slice(-limit).map(({ who, text }) => ({ who, text }));
+}
 
-  const line = document.createElement('div');
-  line.className = 'caption-line';
+function normalizeForMatch(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[^\w\s]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isPredictedMatch(text) {
+  const norm = normalizeForMatch(text);
+  if (!norm) return false;
+  return predictions.some((p) => normalizeForMatch(p) === norm);
+}
+
+function hideEmptyState() {
+  if (conversationEmptyEl) conversationEmptyEl.hidden = true;
+}
+
+function setInterimThem(text) {
+  const clean = String(text || '').trim();
+  if (!clean) {
+    clearInterimThem();
+    return;
+  }
+  hideEmptyState();
+  if (!interimBubbleEl) {
+    interimBubbleEl = document.createElement('div');
+    interimBubbleEl.className = 'chat-bubble them interim';
+    const header = document.createElement('div');
+    header.className = 'bubble-header';
+    const whoEl = document.createElement('span');
+    whoEl.className = 'bubble-who';
+    whoEl.textContent = 'Them';
+    header.appendChild(whoEl);
+    const textEl = document.createElement('div');
+    textEl.className = 'bubble-text';
+    interimBubbleEl.append(header, textEl);
+    captionsListEl.appendChild(interimBubbleEl);
+  }
+  interimBubbleEl.querySelector('.bubble-text').textContent = clean;
+  captionsListEl.scrollTop = captionsListEl.scrollHeight;
+}
+
+function clearInterimThem() {
+  if (interimBubbleEl) {
+    interimBubbleEl.remove();
+    interimBubbleEl = null;
+  }
+}
+
+function appendCaption(text, who = 'me') {
+  const entry = { who, text, time: formatTime() };
+  captions.push(entry);
+  hideEmptyState();
+
+  const bubble = document.createElement('div');
+  bubble.className = `chat-bubble ${who === 'them' ? 'them' : 'me'}`;
+
+  const header = document.createElement('div');
+  header.className = 'bubble-header';
+
+  const whoEl = document.createElement('span');
+  whoEl.className = 'bubble-who';
+  whoEl.textContent = who === 'them' ? 'Them' : 'Me (Hush)';
 
   const timeEl = document.createElement('span');
-  timeEl.className = 'caption-time';
+  timeEl.className = 'bubble-time';
   timeEl.textContent = entry.time;
 
-  const textEl = document.createElement('span');
+  header.append(whoEl, timeEl);
+
+  const textEl = document.createElement('div');
+  textEl.className = 'bubble-text';
   textEl.textContent = entry.text;
 
-  line.append(timeEl, textEl);
-  captionsListEl.appendChild(line);
+  bubble.append(header, textEl);
+
+  if (interimBubbleEl && interimBubbleEl.parentNode === captionsListEl) {
+    captionsListEl.insertBefore(bubble, interimBubbleEl);
+  } else {
+    captionsListEl.appendChild(bubble);
+  }
   captionsListEl.scrollTop = captionsListEl.scrollHeight;
 
   captionsChannel?.postMessage({ type: 'append', entry });
+}
+
+function addThem(text) {
+  const clean = String(text || '').trim();
+  if (!clean) return;
+  clearInterimThem();
+  appendCaption(clean, 'them');
+  schedulePredictions();
+}
+
+// Predictions
+function renderPredictions(isLoading = false) {
+  const hasChips = predictions.length > 0;
+  predictionsStripEl.hidden = !hasChips && !isLoading;
+  predictionsStripEl.classList.toggle('stale', predictionsStale && !isLoading);
+  predictionsLoadingEl.hidden = !isLoading;
+
+  predictionsChipsEl.innerHTML = '';
+  predictions.slice(0, 6).forEach((phrase) => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'prediction-chip';
+    chip.textContent = phrase;
+    chip.addEventListener('click', () => {
+      confirmText(phrase);
+    });
+    predictionsChipsEl.appendChild(chip);
+  });
+}
+
+function schedulePredictions() {
+  if (predictDebounceTimer) {
+    clearTimeout(predictDebounceTimer);
+    predictDebounceTimer = null;
+  }
+  if (predictAbortController) {
+    predictAbortController.abort();
+    predictAbortController = null;
+  }
+  predictDebounceTimer = setTimeout(() => {
+    predictDebounceTimer = null;
+    void fetchPredictions();
+  }, 400);
+}
+
+async function fetchPredictions() {
+  const conversation = getConversationTail(10);
+  if (conversation.length === 0) return;
+
+  const seq = ++predictSeq;
+  if (predictAbortController) {
+    predictAbortController.abort();
+  }
+  predictAbortController = new AbortController();
+  renderPredictions(true);
+
+  try {
+    const res = await fetch('/api/predict', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: predictAbortController.signal,
+      body: JSON.stringify({
+        conversation,
+        topic: topicInput.value.trim(),
+      }),
+    });
+
+    const data = await res.json();
+    if (seq !== predictSeq) return;
+    if (!res.ok) {
+      throw new Error(data?.error || `Predict failed (${res.status})`);
+    }
+
+    if (typeof data.sessionCostUSD === 'number') {
+      sessionCostUSD = data.sessionCostUSD;
+      sessionCostEl.textContent = `$${sessionCostUSD.toFixed(3)}`;
+    }
+
+    predictions = Array.isArray(data.predictions) ? data.predictions.slice(0, 6) : [];
+    predictionsStale = false;
+    renderPredictions(false);
+  } catch (err) {
+    if (err?.name === 'AbortError' || seq !== predictSeq) return;
+    renderPredictions(false);
+  } finally {
+    if (seq === predictSeq) {
+      predictAbortController = null;
+    }
+  }
+}
+
+// Speech recognition for the other side
+function getRecognitionLang() {
+  if ('speechSynthesis' in window) {
+    const voices = window.speechSynthesis.getVoices();
+    const selected = voices.find((v) => v.voiceURI === voiceSelect.value);
+    if (selected?.lang && selected.lang.toLowerCase().startsWith('en')) {
+      return selected.lang;
+    }
+  }
+  return 'en-US';
+}
+
+function updateListenButton() {
+  listenBtn.classList.toggle('listening', micEnabled);
+  listenBtn.setAttribute('aria-pressed', String(micEnabled));
+  listenBtn.textContent = micEnabled ? 'Listening...' : 'Listen';
+}
+
+function startRecognitionInstance() {
+  if (!SpeechRecognitionCtor || !micEnabled || micPaused) return;
+  if (!recognition) {
+    recognition = new SpeechRecognitionCtor();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+
+    recognition.onresult = (event) => {
+      let interimText = '';
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const result = event.results[i];
+        const transcript = result[0]?.transcript || '';
+        if (result.isFinal) {
+          addThem(transcript);
+        } else {
+          interimText += transcript;
+        }
+      }
+      if (interimText.trim()) {
+        setInterimThem(interimText);
+      }
+    };
+
+    recognition.onerror = (event) => {
+      const errCode = event?.error;
+      if (errCode === 'aborted' && (!micEnabled || micPaused)) {
+        return;
+      }
+      if (errCode === 'no-speech') {
+        return;
+      }
+      micEnabled = false;
+      micPaused = false;
+      clearInterimThem();
+      updateListenButton();
+      showToast(`Mic error: ${errCode || 'unavailable'}`);
+    };
+
+    recognition.onend = () => {
+      if (micEnabled && !micPaused) {
+        try {
+          recognition.lang = getRecognitionLang();
+          recognition.start();
+        } catch {
+          // ignore if already started or stopped
+        }
+      }
+    };
+  }
+
+  recognition.lang = getRecognitionLang();
+  try {
+    recognition.start();
+  } catch {
+    // ignore InvalidStateError if already started
+  }
+}
+
+function pauseMicForSpeech() {
+  if (!micEnabled || !recognition) return;
+  if (micResumeTimer) {
+    clearTimeout(micResumeTimer);
+    micResumeTimer = null;
+  }
+  micPaused = true;
+  try {
+    recognition.abort();
+  } catch {
+    // ignore
+  }
+}
+
+function resumeMicAfterSpeech() {
+  if (!micEnabled || !micPaused) return;
+  if (micResumeTimer) clearTimeout(micResumeTimer);
+  micResumeTimer = setTimeout(() => {
+    micResumeTimer = null;
+    if (!micEnabled) return;
+    micPaused = false;
+    startRecognitionInstance();
+  }, 300);
+}
+
+function toggleMic() {
+  if (!SpeechRecognitionCtor) return;
+  micEnabled = !micEnabled;
+  micPaused = false;
+  if (micResumeTimer) {
+    clearTimeout(micResumeTimer);
+    micResumeTimer = null;
+  }
+  updateListenButton();
+  if (micEnabled) {
+    startRecognitionInstance();
+  } else {
+    clearInterimThem();
+    if (recognition) {
+      try {
+        recognition.abort();
+      } catch {
+        // ignore
+      }
+    }
+  }
 }
 
 function openPopoutCaptions() {
@@ -546,7 +866,8 @@ function openPopoutCaptions() {
       t.className = 'time';
       t.textContent = entry.time;
       const s = document.createElement('span');
-      s.textContent = entry.text;
+      const prefix = entry.who === 'them' ? 'Them: ' : 'Me: ';
+      s.textContent = prefix + entry.text;
       div.append(t, s);
       list.appendChild(div);
       window.scrollTo(0, document.body.scrollHeight);
@@ -668,10 +989,22 @@ correctionForm.addEventListener('submit', (e) => {
   confirmText(text);
 });
 
+themForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = themInput.value.trim();
+  if (!text) return;
+  themInput.value = '';
+  addThem(text);
+});
+
+listenBtn.addEventListener('click', toggleMic);
+
 popoutBtn.addEventListener('click', openPopoutCaptions);
 
 copyBtn.addEventListener('click', async () => {
-  const text = captions.map((c) => `[${c.time}] ${c.text}`).join('\n');
+  const text = captions
+    .map((c) => `[${c.time}] ${c.who === 'them' ? 'Them' : 'Me'}: ${c.text}`)
+    .join('\n');
   if (!text) {
     showToast('No captions to copy yet');
     return;
@@ -710,6 +1043,10 @@ document.addEventListener('keydown', (e) => {
   const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 
   if (e.key === 'Escape') {
+    if (document.activeElement === themInput) {
+      themInput.blur();
+      return;
+    }
     if (document.activeElement === correctionInput) {
       correctionInput.value = '';
       correctionInput.blur();
@@ -767,10 +1104,24 @@ if ('speechSynthesis' in window) {
 
 void initCamera();
 
+if (!SpeechRecognitionCtor) {
+  listenBtn.disabled = true;
+  listenBtn.title = 'Speech recognition not supported in this browser - type instead';
+}
+
 // Headless testing hook
 window.__hushLive = {
   startCapture: () => startCapture('manual'),
   stopCapture: () => stopCapture(),
   confirm: (i) => confirmCandidate(i),
-  state: () => ({ status, candidates: [...candidates], captions: [...captions] }),
+  addThem: (text) => addThem(text),
+  predictions: () => [...predictions],
+  conversation: () => getConversationTail(),
+  state: () => ({
+    status,
+    candidates: [...candidates],
+    captions: [...captions],
+    predictions: [...predictions],
+    conversation: getConversationTail(),
+  }),
 };
