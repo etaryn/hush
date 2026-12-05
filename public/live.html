@@ -22,6 +22,7 @@
       <div class="header-meta">
         <span id="status-pill" class="status-pill" data-status="idle">camera ready</span>
         <span id="session-cost" class="session-cost" title="Session API cost">$0.000</span>
+        <button id="demo-toggle" type="button" class="btn btn-ghost demo-toggle">&#9654; Start demo meeting</button>
         <button id="settings-toggle" type="button" class="btn btn-ghost" aria-expanded="false" aria-controls="settings-panel">
           Settings
         </button>
@@ -72,7 +73,7 @@
       <div class="right-column">
         <section class="panel candidates-panel" aria-label="Lip-reading candidates">
           <div class="panel-header">
-            <h2 class="panel-title">Candidates</h2>
+            <h2 class="panel-title">Your voice</h2>
             <span id="latency-label" class="latency-label"></span>
           </div>
 
@@ -112,7 +113,7 @@
           </div>
           <div id="captions-list" class="captions-list" aria-live="polite">
             <div id="conversation-empty" class="conversation-empty">
-              1. Let Hush hear the other side (Listen, or type what they said). 2. Pick a likely reply - or silently mouth your answer and hold SPACE.
+              Press <b>Start demo meeting</b> (or Listen to a real call). When they finish, hold SPACE and silently mouth your reply. Hush reads your lips and says it for you.
             </div>
           </div>
           <form id="them-form" class="them-form">

@@ -176,8 +176,11 @@ function populateVoices() {
   voiceSelect.selectedIndex = preferredIndex;
 }
 
-function speakText(text) {
-  if (!speakCheckbox.checked || !('speechSynthesis' in window) || !text) return;
+function speakText(text, onDone) {
+  if (!speakCheckbox.checked || !('speechSynthesis' in window) || !text) {
+    onDone?.();
+    return;
+  }
   const synth = window.speechSynthesis;
   synth.cancel();
 
@@ -192,10 +195,12 @@ function speakText(text) {
   utterance.onend = () => {
     if (!isCapturing) setStatus('camera ready', 'idle');
     resumeMicAfterSpeech();
+    onDone?.();
   };
   utterance.onerror = () => {
     if (!isCapturing) setStatus('camera ready', 'idle');
     resumeMicAfterSpeech();
+    onDone?.();
   };
   synth.speak(utterance);
 }
@@ -365,7 +370,15 @@ async function sendLipreadRequest(capturedFrames) {
 
     candidates = Array.isArray(data.candidates) ? data.candidates.slice(0, 3) : [];
     setStatus('camera ready', 'idle');
-    renderCandidates();
+    // Hush speaks the best read directly: the conversation and predictions are background context only.
+    const top = String(candidates[0]?.text || '').trim();
+    if (top) {
+      confirmText(top);
+      showSaid(top, data.latencyMs);
+    } else {
+      renderIdle();
+      showToast("Couldn't read that - try again");
+    }
   } catch (err) {
     if (err?.name === 'AbortError' || seq !== requestSeq) return;
     setStatus('camera ready', 'idle');
@@ -517,9 +530,109 @@ function confirmText(text) {
     renderPredictions();
   }
 
-  speakText(clean);
+  speakText(clean, demoActive ? scheduleNextThem : undefined);
   renderIdle();
 }
+
+function showSaid(text, latencyMs) {
+  candidatesAreaEl.innerHTML = '';
+  const box = document.createElement('div');
+  box.className = 'said-state';
+  const label = document.createElement('span');
+  label.className = 'said-label';
+  label.textContent = 'Hush said';
+  const said = document.createElement('p');
+  said.className = 'said-text';
+  said.textContent = `“${text}”`;
+  const hint = document.createElement('small');
+  hint.className = 'said-hint';
+  hint.textContent = typeof latencyMs === 'number' ? `read from your lips in ${(latencyMs / 1000).toFixed(1)} s` : '';
+  box.append(label, said, hint);
+  candidatesAreaEl.appendChild(box);
+}
+
+// Demo meeting: a scripted participant (out of the user's control) talks; the user replies silently.
+const DEMO_SCRIPT = [
+  'Hey, you just joined. Can you hear us okay?',
+  'QA signed off on the build this morning. When do you want to release it?',
+  'Marketing still needs the final screenshots. Can your team get them over?',
+  'Should we do a soft launch first, or go big on day one?',
+  'Cool. Anything blocking you right now?',
+  'Great, any questions before we wrap up?',
+];
+let demoActive = false;
+let demoIdx = -1;
+let demoTimer = null;
+
+function pickThemVoice() {
+  const voices = window.speechSynthesis?.getVoices?.() || [];
+  const others = voices.filter((v) => /^en/i.test(v.lang) && v.voiceURI !== voiceSelect.value);
+  return others.find((v) => /male|david|daniel|guy|george|uk english/i.test(v.name)) || others[0] || null;
+}
+
+function speakThem(text, onDone) {
+  if (!('speechSynthesis' in window)) { onDone?.(); return; }
+  const synth = window.speechSynthesis;
+  synth.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  const v = pickThemVoice();
+  if (v) u.voice = v;
+  u.rate = 1.0;
+  pauseMicForSpeech();
+  const done = () => { resumeMicAfterSpeech(); onDone?.(); };
+  u.onend = done;
+  u.onerror = done;
+  synth.speak(u);
+}
+
+function updateDemoButton() {
+  const btn = document.getElementById('demo-toggle');
+  if (!btn) return;
+  btn.textContent = demoActive ? '■ End meeting' : '▶ Start demo meeting';
+  btn.classList.toggle('is-active', demoActive);
+}
+
+function nextThem() {
+  demoTimer = null;
+  if (!demoActive) return;
+  demoIdx += 1;
+  if (demoIdx >= DEMO_SCRIPT.length) {
+    stopDemo();
+    showToast('Meeting ended');
+    return;
+  }
+  const line = DEMO_SCRIPT[demoIdx];
+  addThem(line);
+  setStatus('they are talking...', 'listening');
+  speakThem(line, () => {
+    if (demoActive && !isCapturing) setStatus('your turn - mouth your reply', 'idle');
+  });
+}
+
+function scheduleNextThem() {
+  if (!demoActive) return;
+  if (demoTimer) clearTimeout(demoTimer);
+  demoTimer = setTimeout(nextThem, 1400);
+}
+
+function startDemo() {
+  demoActive = true;
+  demoIdx = -1;
+  if (!topicInput.value.trim()) topicInput.value = 'product launch planning';
+  updateDemoButton();
+  nextThem();
+}
+
+function stopDemo() {
+  demoActive = false;
+  if (demoTimer) clearTimeout(demoTimer);
+  demoTimer = null;
+  window.speechSynthesis?.cancel();
+  updateDemoButton();
+  if (!isCapturing) setStatus('camera ready', 'idle');
+}
+
+document.getElementById('demo-toggle')?.addEventListener('click', () => (demoActive ? stopDemo() : startDemo()));
 
 function confirmCandidate(index) {
   const cand = candidates[index];
@@ -1111,6 +1224,9 @@ if (!SpeechRecognitionCtor) {
 
 // Headless testing hook
 window.__hushLive = {
+  startDemo,
+  stopDemo,
+  showSaid,
   startCapture: () => startCapture('manual'),
   stopCapture: () => stopCapture(),
   confirm: (i) => confirmCandidate(i),

@@ -16,13 +16,14 @@ Live: https://hush-phgxhbxeta-as.a.run.app · Code: https://github.com/etaryn/hu
 **0:15–0:35. How it reads you** (point at the screen)
 > "Lip reading alone is almost impossible, even for AI. We measured it: zero exact first guesses out of twelve. But people lip-read in conversations, because they know what was just asked. Hush does the same."
 
-**0:35–1:25. Three live exchanges** (silent from here; let Hush talk)
-1. Type or say what they said: *"QA signed off on the build. When do you want to release it?"* The predicted reply chips appear. Hold SPACE, mouth your reply, release. The cards appear; press 1 or 2 and Hush speaks.
-2. *"Can you send the deck after this?"* Mouth a natural reply, confirm, Hush speaks.
-3. *"Any questions before we wrap up?"* This time just **tap a chip** to show the instant path.
+**0:35–1:25. A live meeting.** Click **▶ Start demo meeting**. A scripted colleague speaks in a different voice, and their lines appear on the left. After each line, hold SPACE, **silently mouth your reply**, and release. Hush reads your lips and says it aloud (right-hand bubble, and "Hush said" panel). The colleague then continues. Let 3–4 exchanges play:
+1. "Hey, you just joined. Can you hear us okay?" → mouth **"Yes, I can hear you."**
+2. "QA signed off on the build… when do you want to release it?" → **"Let's ship it on Friday."**
+3. "Marketing still needs the final screenshots…" → **"I'll send them tonight."**
+4. "Soft launch first, or go big on day one?" → **"Soft launch first."**
 
 **1:25–1:45. Why it works, and why it's safe**
-> "Gemini 4 Hydrogen predicts what you're likely to say from the conversation, then reads 24 frames of your lips to choose. In our live test the right reply was in the top two cards five times out of five. Nothing is spoken until you confirm, and you can always type a correction."
+> "Gemini 4 Hydrogen predicts what you're likely to say from the conversation, then reads 24 frames of your lips to choose. In our live test the right reply was in the top two cards five times out of five. The conversation never appears as a menu. It's silent context that narrows what Hush listens for, so you just talk."
 
 **1:45–2:00. The close**
 > "Hush. Meetings anywhere, without saying a word."
@@ -33,10 +34,10 @@ Live: https://hush-phgxhbxeta-as.a.run.app · Code: https://github.com/etaryn/hu
 
 **One line:** A silent voice for meetings: mouth your words, and Gemini reads your lips in the context of the conversation and speaks for you.
 
-**What it does:** In quiet or noisy places (trains, libraries, open offices, next to a sleeping child) you often can't speak in a call. Hush transcribes what the other participants say and uses Gemini 4 Hydrogen to predict your likely replies. When you silently mouth an answer, it sends 24 frames of your lower face, the conversation and those predictions to Gemini, which returns three ranked guesses. You confirm one with a single key (or type a correction) and Hush speaks it aloud and adds it to a shareable transcript.
+**What it does:** In quiet or noisy places (trains, libraries, open offices, next to a sleeping child) you often can't speak in a call. Hush transcribes what the other participants say and uses Gemini 4 Hydrogen to predict your likely replies. When you silently mouth an answer, it sends 24 frames of your lower face, the conversation and those predictions to Gemini, which returns three ranked guesses. Hush speaks the best read aloud and adds it to a shareable transcript. You just talk; the predictions stay hidden context.
 
 **How we used Gemini 4:** `gemini-4-hydrogen` does two jobs: (1) conversation-aware reply prediction (structured JSON, thinking LOW, ~3 s), and (2) multimodal lip reading over a 24-frame sequence with that context, returning 3 candidates with confidence (~5–8 s). We built a recorder and evaluation harness to measure it honestly: stand-alone lip reading scored 0/12 exact; in live conversation the intended reply was in the top 2 cards 5/5 times (one speaker, small sample).
 
-**The hardest part and what we learned:** Lip reading open sentences from video alone doesn't work. Our breakthrough was treating it like a human lip-reader does: the conversation narrows the possibilities and the lips choose among them. Confirming before anything is spoken keeps it safe.
+**The hardest part and what we learned:** Lip reading open sentences from video alone doesn't work. Our breakthrough was treating it like a human lip-reader does: the conversation narrows the possibilities and the lips choose among them. Keeping the predictions in the background, not as a menu, keeps the experience about talking, not picking.
 
 **Built with:** Gemini 4 Hydrogen, Node/Express, browser Web Speech (recognition + voice), Cloud Run. MIT licensed.
