@@ -25,12 +25,14 @@ export async function lipread(opts: {
   conversational?: boolean;
   /** Extra measured hints (duration, rough mouth-opening count). */
   hints?: string;
+  /** Replaces "N consecutive frames (at F fps)" e.g. for keyframes. */
+  frameDesc?: string;
 }): Promise<LipreadResult> {
   const { ai, model, frames, fps, context } = opts;
   const mr = opts.mediaResolution?.toUpperCase();
   const mediaResolution = mr === 'LOW' ? MediaResolution.MEDIA_RESOLUTION_LOW : mr === 'MEDIUM' ? MediaResolution.MEDIA_RESOLUTION_MEDIUM : mr === 'HIGH' ? MediaResolution.MEDIA_RESOLUTION_HIGH : undefined;
 
-  let prompt = `These are ${frames.length} consecutive frames (at ${fps} fps) of the lower face of a person silently mouthing a short English sentence (no audio). Your job is to transcribe EXACTLY what they mouthed. Return the 3 most likely sentences, most likely first, with confidence 0-1 that reflects how well the LIP MOVEMENTS support it. Always return plausible spoken sentences (never describe the images or refuse); if unsure, give low confidence.`;
+  let prompt = `These are ${opts.frameDesc ?? `${frames.length} consecutive frames (at ${fps} fps)`} of the lower face of a person silently mouthing a short English sentence (no audio). Your job is to transcribe EXACTLY what they mouthed. Return the 3 most likely sentences, most likely first, with confidence 0-1 that reflects how well the LIP MOVEMENTS support it. Always return plausible spoken sentences (never describe the images or refuse); if unsure, give low confidence.`;
   if (opts.hints) prompt += ` ${opts.hints}`;
   if (context && opts.conversational) {
     prompt += `

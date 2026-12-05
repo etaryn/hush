@@ -287,7 +287,7 @@ async function initCamera() {
 
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 }, facingMode: 'user' },
       audio: false,
     });
     videoEl.srcObject = stream;
@@ -308,7 +308,7 @@ function grabMouthFrame() {
   const sh = Math.round(videoEl.videoHeight * CROP.h);
   if (sw <= 0 || sh <= 0) return null;
 
-  const outW = Math.min(MAX_CROP_WIDTH, sw);
+  const outW = Math.min(devOpts.hiRes ? 640 : MAX_CROP_WIDTH, sw);
   const outH = Math.max(1, Math.round((sh * outW) / sw));
 
   if (canvas.width !== outW || canvas.height !== outH) {
@@ -317,7 +317,7 @@ function grabMouthFrame() {
   }
 
   ctx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, outW, outH);
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+  const dataUrl = canvas.toDataURL('image/jpeg', devOpts.hiRes ? 0.85 : 0.8);
   return dataUrl.slice(dataUrl.indexOf(',') + 1);
 }
 
@@ -365,7 +365,7 @@ function startCapture(source = 'manual', initialFrames = []) {
   updateRecTimer();
 
   captureFrameTick();
-  captureTimer = setInterval(captureFrameTick, 1000 / FPS);
+  captureTimer = setInterval(captureFrameTick, 1000 / (devOpts.hiRes ? 30 : FPS));
   maxTimer = setTimeout(() => {
     void stopCapture();
   }, MAX_DURATION_MS);
@@ -388,6 +388,7 @@ async function stopCapture() {
 
   const captured = frames;
   frames = [];
+  lastCaptureEnergy = captureEnergy;
   lastCaptureStats = {
     durationS: Math.round(((performance.now() - startedAt) / 1000) * 10) / 10,
     mouthOpenings: countMouthOpenings(captureEnergy),
@@ -428,8 +429,9 @@ async function sendLipreadRequest(capturedFrames) {
       headers: { 'Content-Type': 'application/json' },
       signal: activeAbortController.signal,
       body: JSON.stringify({
-        frames: capturedFrames,
-        fps: FPS,
+        frames: devOpts.hiRes ? selectKeyframes(capturedFrames.length, lastCaptureEnergy, 12).map((i) => capturedFrames[i]) : capturedFrames,
+        fps: devOpts.hiRes ? 30 : FPS,
+        keyframes: devOpts.hiRes ? { total: capturedFrames.length, durationS: lastCaptureStats.durationS } : undefined,
         topic: topicInput.value.trim(),
         history: history.slice(-5),
         phrasebook,
@@ -437,7 +439,7 @@ async function sendLipreadRequest(capturedFrames) {
         predictions: [...predictions],
         durationS: lastCaptureStats.durationS,
         mouthOpenings: devOpts.syllableHint ? lastCaptureStats.mouthOpenings : undefined,
-        dev: { vote: devOpts.vote, rerank: devOpts.rerank },
+        dev: { vote: devOpts.vote, rerank: devOpts.rerank, media: devOpts.hiRes ? 'HIGH' : undefined },
       }),
     });
 
@@ -1385,7 +1387,7 @@ let lastCaptureStats = { durationS: 0, mouthOpenings: 0 };
 let predictionScores = [];
 const DEV_KEY = 'hush.dev.v2';
 const devOpts = Object.assign(
-  { show: new URLSearchParams(location.search).has('dev'), vote: true, rerank: false, syllableHint: false, gate: 0, saveClips: false },
+  { show: new URLSearchParams(location.search).has('dev'), vote: true, rerank: false, syllableHint: false, gate: 0, saveClips: false, hiRes: false },
   (() => { try { return JSON.parse(localStorage.getItem(DEV_KEY) || '{}'); } catch { return {}; } })(),
 );
 if (new URLSearchParams(location.search).has('dev')) devOpts.show = true;
@@ -1451,6 +1453,7 @@ devPanel.innerHTML = `
     <label><input type="checkbox" data-opt="vote"> vote Carbon+Hydrogen</label>
     <label><input type="checkbox" data-opt="rerank"> lips-only re-rank (+~5 s)</label>
     <label>gate <input type="range" min="0" max="0.9" step="0.05" data-opt="gate"> <span class="dev-gate-val"></span></label>
+    <label><input type="checkbox" data-opt="hiRes"> hi-res keyframes (30 fps, 640 px, 12 keyframes @ HIGH)</label>
     <label><input type="checkbox" data-opt="saveClips"> save clips for eval (local)</label>
   </div>
   <div class="dev-cols">
@@ -1538,7 +1541,9 @@ function renderDevRead(data, gated, capturedFrames) {
       body: JSON.stringify({
         intended: DEMO_REPLIES[demoIdx],
         frames: capturedFrames,
-        fps: FPS,
+        fps: devOpts.hiRes ? 30 : FPS,
+        hiRes: !!devOpts.hiRes,
+        energy: lastCaptureEnergy,
         topic: topicInput.value.trim(),
         conversation: getConversationTail(10),
         predictions: [...predictions],
@@ -1551,3 +1556,31 @@ function renderDevRead(data, gated, capturedFrames) {
   }
 }
 applyDevVisibility();
+
+let lastCaptureEnergy = [];
+// Mirror of src/keyframes.ts selectKeyframes — keep in sync.
+function selectKeyframes(n, energy, k = 12) {
+  if (n <= k) return [...Array(n).keys()];
+  const e = Array.from({ length: n }, (_, i) => energy[i - (n - energy.length)] ?? 0);
+  const sm = e.map((v, i) => (e[Math.max(0, i - 1)] + v + e[Math.min(n - 1, i + 1)]) / 3);
+  const mean = sm.reduce((a, b) => a + b, 0) / n;
+  const ext = [];
+  for (let i = 1; i < n - 1; i++) {
+    const peak = sm[i] >= sm[i - 1] && sm[i] > sm[i + 1];
+    const valley = sm[i] <= sm[i - 1] && sm[i] < sm[i + 1];
+    if (peak || valley) ext.push([i, Math.abs(sm[i] - mean)]);
+  }
+  ext.sort((a, b) => b[1] - a[1]);
+  const pick = new Set([0]);
+  const anchors = 4;
+  for (const [i] of ext) {
+    if (pick.size >= k - anchors) break;
+    if ([...pick].every((p) => Math.abs(p - i) >= 2)) pick.add(i);
+  }
+  for (let j = 1; pick.size < k && j <= k * 2; j++) {
+    const i = Math.round((j * (n - 1)) / (k + 1));
+    if ([...pick].every((p) => p !== i)) pick.add(i);
+  }
+  for (let i = 0; pick.size < k && i < n; i++) pick.add(i);
+  return [...pick].sort((a, b) => a - b).slice(0, k);
+}

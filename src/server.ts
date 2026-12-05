@@ -166,7 +166,12 @@ app.post('/api/lipread', express.json({ limit: '12mb' }), async (req: Request, r
         history.length ? `Lines the speaker said most recently: ${history.map((h) => `"${h}"`).join(' ')}` : '',
         `Candidate phrasebook: ${phrasebook.join(' | ')}`,
       ].filter(Boolean).join('. ');
-  const dev = (b as { dev?: { vote?: unknown; rerank?: unknown } }).dev ?? {};
+  const dev = (b as { dev?: { vote?: unknown; rerank?: unknown; media?: unknown } }).dev ?? {};
+  const kf = (b as { keyframes?: { total?: unknown; durationS?: unknown } }).keyframes;
+  const frameDesc = kf
+    ? `${frames.length} keyframes (in time order, chosen at the moments the mouth shape changes most) from a ${Number(kf.durationS) || '?'} s high-resolution capture`
+    : undefined;
+  const devMedia = typeof dev.media === 'string' && ['LOW', 'MEDIUM', 'HIGH'].includes(dev.media) ? dev.media : undefined;
   const durationS = Number((b as { durationS?: unknown }).durationS) || undefined;
   const mouthOpenings = Number((b as { mouthOpenings?: unknown }).mouthOpenings) || undefined;
   try {
@@ -177,7 +182,8 @@ app.post('/api/lipread', express.json({ limit: '12mb' }), async (req: Request, r
       context,
       conversational,
       predictions,
-      media: process.env.HUSH_MEDIA_RES || 'LOW',
+      media: devMedia || process.env.HUSH_MEDIA_RES || 'LOW',
+      frameDesc,
       primary: LIPREAD_MODEL,
       backup: BACKUP_MODEL,
       graceMs: CARBON_GRACE_MS,
@@ -196,7 +202,7 @@ app.post('/api/lipread', express.json({ limit: '12mb' }), async (req: Request, r
 });
 
 // ---- Save an in-conversation clip with its context and intended reply (local eval only) ----
-app.post('/api/evalclip', express.json({ limit: '12mb' }), async (req: Request, res: Response) => {
+app.post('/api/evalclip', express.json({ limit: '40mb' }), async (req: Request, res: Response) => {
   if (process.env.ENABLE_RECORDER === '0') {
     res.status(404).json({ error: 'disabled' });
     return;
