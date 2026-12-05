@@ -4,7 +4,8 @@ import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { PHRASES, DISTRACTORS } from './phrases.js';
-import { lipread, subsample } from './lipread.js';
+import { subsample } from './lipread.js';
+import { readLips } from './pipeline.js';
 
 const app = express();
 const port = Number(process.env.PORT) || 8090;
@@ -144,12 +145,12 @@ app.post('/api/lipread', express.json({ limit: '12mb' }), async (req: Request, r
   const fps = typeof b.fps === 'number' && b.fps > 0 && b.fps <= 60 ? b.fps : 12;
   const topic = str(b.topic, 200);
   const history = list(b.history, 5, 200);
-  const phrasebook = [...new Set([...list(b.phrasebook, 40, 120), ...PHRASES.map((p) => p.text), ...DISTRACTORS])];
+  const phrasebook = [...new Set([...list(b.phrasebook, 60, 120), ...PHRASES.map((p) => p.text), ...DISTRACTORS])];
   const frames = subsample(b.frames as string[], 24);
   // Effective fps after subsampling keeps the timing information honest.
   const effFps = Math.round((fps * frames.length) / (b.frames as string[]).length * 10) / 10;
   const conversation = turns(b.conversation, 10);
-  const predictions = list(b.predictions, 8, 160);
+  const predictions = list(b.predictions, 10, 160);
   const lastThem = [...conversation].reverse().find((t) => t.who === 'them');
   const conversational = Boolean(lastThem || predictions.length);
   const context = conversational
@@ -165,40 +166,57 @@ app.post('/api/lipread', express.json({ limit: '12mb' }), async (req: Request, r
         history.length ? `Lines the speaker said most recently: ${history.map((h) => `"${h}"`).join(' ')}` : '',
         `Candidate phrasebook: ${phrasebook.join(' | ')}`,
       ].filter(Boolean).join('. ');
+  const dev = (b as { dev?: { vote?: unknown; rerank?: unknown } }).dev ?? {};
+  const durationS = Number((b as { durationS?: unknown }).durationS) || undefined;
+  const mouthOpenings = Number((b as { mouthOpenings?: unknown }).mouthOpenings) || undefined;
   try {
-    // Race: Gemini 4 Carbon is the most accurate reader (offline: 8/12 top-3 vs Hydrogen 2/12) but has a slow tail,
-    // so Hydrogen runs in parallel as a backstop. Carbon wins if it answers within CARBON_GRACE_MS; after that,
-    // whichever model answers first is used.
-    const media = process.env.HUSH_MEDIA_RES || 'LOW';
-    const t0 = Date.now();
-    const primary = lipread({ ai: client, conversational, model: LIPREAD_MODEL, frames, fps: effFps, context, mediaResolution: media }).then((r) => ({ r, model: LIPREAD_MODEL }));
-    const backup = lipread({ ai: client, conversational, model: BACKUP_MODEL, frames, fps: effFps, context, mediaResolution: media }).then((r) => ({ r, model: BACKUP_MODEL }));
-    primary.catch(() => {});
-    backup.catch(() => {});
-    const grace = new Promise<null>((resolve) => setTimeout(() => resolve(null), CARBON_GRACE_MS));
-    let winner = await Promise.race([primary, grace]).catch(() => null);
-    if (!winner) winner = await Promise.any([primary, backup]);
-    const r = winner.r;
-    const usedModel = winner.model;
-    console.log(`lipread winner=${usedModel} after ${Date.now() - t0} ms`);
-    const costUSD = r.inputTokens * PRICE.in + r.outputTokens * PRICE.out;
-    sessionCostUSD += costUSD;
-    console.log(`lipread ${frames.length} frames in=${r.inputTokens} out=${r.outputTokens} ${Math.round(r.latencyMs)} ms ${costUSD.toFixed(4)} (session ${sessionCostUSD.toFixed(3)})`);
-    const candidates = r.candidates
-      .filter((c) => c && typeof c.text === 'string' && c.text.trim())
-      .slice(0, 3)
-      .map((c) => ({ text: c.text.trim(), confidence: Math.max(0, Math.min(1, Number(c.confidence) || 0)) }));
-    res.json({ candidates, latencyMs: Date.now() - t0, frames: frames.length, costUSD, sessionCostUSD, model: usedModel });
+    const r = await readLips({
+      ai: client,
+      frames,
+      fps: effFps,
+      context,
+      conversational,
+      predictions,
+      media: process.env.HUSH_MEDIA_RES || 'LOW',
+      primary: LIPREAD_MODEL,
+      backup: BACKUP_MODEL,
+      graceMs: CARBON_GRACE_MS,
+      vote: typeof dev.vote === 'boolean' ? dev.vote : process.env.HUSH_VOTE === '1',
+      rerank: typeof dev.rerank === 'boolean' ? dev.rerank : process.env.HUSH_RERANK === '1',
+      durationS: durationS && durationS < 30 ? durationS : undefined,
+      mouthOpenings: mouthOpenings && mouthOpenings < 60 ? Math.round(mouthOpenings) : undefined,
+    });
+    sessionCostUSD += r.costUSD;
+    console.log(`lipread model=${r.model} ${r.latencyMs} ms voted=${r.debug.voted} reranked=${r.debug.reranked} top="${r.candidates[0]?.text ?? ''}" ${r.costUSD.toFixed(4)}`);
+    res.json({ candidates: r.candidates, latencyMs: r.latencyMs, frames: frames.length, costUSD: r.costUSD, sessionCostUSD, model: r.model, debug: r.debug });
   } catch (err: unknown) {
     console.error('lipread failed:', String((err as Error)?.message ?? err).slice(0, 300));
     res.status(502).json({ error: 'Lip-reading request failed' });
   }
 });
 
+// ---- Save an in-conversation clip with its context and intended reply (local eval only) ----
+app.post('/api/evalclip', express.json({ limit: '12mb' }), async (req: Request, res: Response) => {
+  if (process.env.ENABLE_RECORDER === '0') {
+    res.status(404).json({ error: 'disabled' });
+    return;
+  }
+  const body = req.body ?? {};
+  if (!Array.isArray(body.frames) || typeof body.intended !== 'string') {
+    res.status(400).json({ error: 'frames and intended required' });
+    return;
+  }
+  const dir = path.resolve('clips-conv');
+  await mkdir(dir, { recursive: true });
+  const id = `c${Date.now()}`;
+  await writeFile(path.join(dir, `${id}.json`), JSON.stringify({ id, ...body }), 'utf8');
+  res.json({ ok: true, id });
+});
+
 // ---- Predict the user's likely next replies from the conversation ----
 const PREDICT_SCHEMA = {
   type: 'object',
-  properties: { predictions: { type: 'array', items: { type: 'string' } } },
+  properties: { predictions: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, p: { type: 'number' } }, required: ['text', 'p'] } } },
   required: ['predictions'],
 };
 
@@ -216,7 +234,7 @@ app.post('/api/predict', express.json({ limit: '64kb' }), async (req: Request, r
     'You help a person in an online work meeting who cannot speak aloud (they are in a quiet place) and will silently mouth their reply.',
     topic ? `Meeting topic: ${topic}.` : '',
     `Conversation so far (oldest first): ${fmtTurns(conversation)}`,
-    'Predict the 6 most likely things the User will say next, in their own voice: short (2-10 words), natural spoken English, diverse in intent (agree, disagree, ask, answer with a plausible specific, defer, acknowledge). Most likely first. No quotes, no speaker labels.',
+    'Predict the 10 most likely things the User will say next, each with a probability p (0-1), in their own voice: short (2-10 words), natural spoken English, diverse in intent (agree, disagree, ask, answer with a plausible specific, defer, acknowledge). Most likely first. No quotes, no speaker labels.',
   ].filter(Boolean).join('\n');
   const t0 = performance.now();
   try {
@@ -229,10 +247,16 @@ app.post('/api/predict', express.json({ limit: '64kb' }), async (req: Request, r
     const u = r.usageMetadata;
     const costUSD = (u?.promptTokenCount ?? 0) * PRICE.in + ((u?.candidatesTokenCount ?? 0) + (u?.thoughtsTokenCount ?? 0)) * PRICE.out;
     sessionCostUSD += costUSD;
-    const parsed = JSON.parse(r.text ?? '{}') as { predictions?: unknown };
-    const predictions = [...new Set(list(parsed.predictions, 6, 160))];
+    const parsed = JSON.parse(r.text ?? '{}') as { predictions?: { text?: unknown; p?: unknown }[] };
+    const seen = new Set<string>();
+    const scored = (Array.isArray(parsed.predictions) ? parsed.predictions : [])
+      .map((x) => ({ text: str(x?.text, 160), p: Math.max(0, Math.min(1, Number(x?.p) || 0)) }))
+      .filter((x) => x.text && !seen.has(x.text.toLowerCase()) && seen.add(x.text.toLowerCase()))
+      .slice(0, 10);
+    const predictions = scored.map((x) => x.text);
+    const predictionScores = scored.map((x) => x.p);
     console.log(`predict ${conversation.length} turns -> ${predictions.length} in ${latencyMs} ms ${costUSD.toFixed(4)}`);
-    res.json({ predictions, latencyMs, costUSD, sessionCostUSD });
+    res.json({ predictions, predictionScores, latencyMs, costUSD, sessionCostUSD });
   } catch (err: unknown) {
     console.error('predict failed:', String((err as Error)?.message ?? err).slice(0, 300));
     res.status(502).json({ error: 'Prediction request failed' });

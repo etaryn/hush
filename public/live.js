@@ -326,7 +326,9 @@ function updateRecTimer() {
   recTimerEl.textContent = `${elapsed}s`;
 }
 
+let captureEnergy = [];
 function captureFrameTick() {
+  captureEnergy.push(computeMotionEnergy());
   const b64 = grabMouthFrame();
   if (b64) {
     frames.push(b64);
@@ -352,6 +354,7 @@ function startCapture(source = 'manual', initialFrames = []) {
   isCapturing = true;
   captureSource = source;
   frames = [...initialFrames];
+  captureEnergy = [];
   startedAt = performance.now();
 
   mouthBoxEl.classList.add('capturing');
@@ -385,6 +388,10 @@ async function stopCapture() {
 
   const captured = frames;
   frames = [];
+  lastCaptureStats = {
+    durationS: Math.round(((performance.now() - startedAt) / 1000) * 10) / 10,
+    mouthOpenings: countMouthOpenings(captureEnergy),
+  };
 
   if (captured.length < MIN_FRAMES) {
     setStatus('camera ready', 'idle');
@@ -410,10 +417,10 @@ async function sendLipreadRequest(capturedFrames) {
   }
   if (seq !== requestSeq) return;
 
-  const phrasebook = phrasebookInput.value
-    .split('\n')
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const phrasebook = [
+    ...phrasebookInput.value.split('\n').map((s) => s.trim()).filter(Boolean),
+    ...personalPhrases(),
+  ];
 
   try {
     const res = await fetch('/api/lipread', {
@@ -428,6 +435,9 @@ async function sendLipreadRequest(capturedFrames) {
         phrasebook,
         conversation: getConversationTail(10),
         predictions: [...predictions],
+        durationS: lastCaptureStats.durationS,
+        mouthOpenings: devOpts.syllableHint ? lastCaptureStats.mouthOpenings : undefined,
+        dev: { vote: devOpts.vote, rerank: devOpts.rerank },
       }),
     });
 
@@ -451,12 +461,15 @@ async function sendLipreadRequest(capturedFrames) {
     setStatus('camera ready', 'idle');
     // Hush speaks the best read directly: the conversation and predictions are background context only.
     const top = String(candidates[0]?.text || '').trim();
-    if (top) {
+    const topConf = Number(candidates[0]?.confidence) || 0;
+    const gated = !!top && topConf < devOpts.gate;
+    renderDevRead(data, gated, capturedFrames);
+    if (top && !gated) {
       confirmText(top);
       showSaid(top, data.latencyMs);
     } else {
       renderIdle();
-      showToast("Couldn't read that - try again");
+      showToast(gated ? "Didn't catch that clearly - please mouth it again" : "Couldn't read that - try again");
     }
   } catch (err) {
     if (err?.name === 'AbortError' || seq !== requestSeq) return;
@@ -601,6 +614,7 @@ function confirmText(text) {
 
   cancelAutoConfirm();
   appendCaption(clean, 'me');
+  rememberPhrase(clean);
   history.push(clean);
   if (history.length > 5) history = history.slice(-5);
 
@@ -929,7 +943,9 @@ async function fetchPredictions() {
       sessionCostEl.textContent = `$${sessionCostUSD.toFixed(3)}`;
     }
 
-    predictions = Array.isArray(data.predictions) ? data.predictions.slice(0, 6) : [];
+    predictions = Array.isArray(data.predictions) ? data.predictions.slice(0, 10) : [];
+    predictionScores = Array.isArray(data.predictionScores) ? data.predictionScores.slice(0, 10) : [];
+    renderDevPredictions();
     predictionsStale = false;
     renderPredictions(false);
     void prewarmPredictionVoices(predictions, seq);
@@ -1360,3 +1376,178 @@ window.__hushLive = {
     conversation: getConversationTail(),
   }),
 };
+
+
+// ---------------------------------------------------------------------------
+// Accuracy helpers + developer view
+// ---------------------------------------------------------------------------
+let lastCaptureStats = { durationS: 0, mouthOpenings: 0 };
+let predictionScores = [];
+const DEV_KEY = 'hush.dev.v1';
+const devOpts = Object.assign(
+  { show: new URLSearchParams(location.search).has('dev'), vote: false, rerank: false, syllableHint: true, gate: 0.3, saveClips: false },
+  (() => { try { return JSON.parse(localStorage.getItem(DEV_KEY) || '{}'); } catch { return {}; } })(),
+);
+if (new URLSearchParams(location.search).has('dev')) devOpts.show = true;
+function saveDevOpts() { localStorage.setItem(DEV_KEY, JSON.stringify(devOpts)); }
+
+/** Rough syllable proxy: count rising crossings of the smoothed frame-diff energy above mean + 0.5 sd. */
+function countMouthOpenings(series) {
+  if (!series || series.length < 4) return 0;
+  const sm = series.map((v, i) => (series[Math.max(0, i - 1)] + v + series[Math.min(series.length - 1, i + 1)]) / 3);
+  const mean = sm.reduce((a, b) => a + b, 0) / sm.length;
+  const sd = Math.sqrt(sm.reduce((a, b) => a + (b - mean) * (b - mean), 0) / sm.length);
+  const th = mean + 0.5 * sd;
+  let n = 0;
+  let above = false;
+  let last = -10;
+  sm.forEach((v, i) => {
+    if (!above && v > th && i - last >= 2) { n += 1; above = true; last = i; }
+    else if (above && v < th) above = false;
+  });
+  return n;
+}
+
+const PERSONAL_KEY = 'hush.personal.v1';
+function personalPhrases() {
+  try { return JSON.parse(localStorage.getItem(PERSONAL_KEY) || '[]').slice(-50); } catch { return []; }
+}
+function rememberPhrase(text) {
+  const list = personalPhrases().filter((t) => t.toLowerCase() !== text.toLowerCase());
+  list.push(text);
+  localStorage.setItem(PERSONAL_KEY, JSON.stringify(list.slice(-50)));
+}
+
+// The scripted replies for the demo meeting (used only for eval clip labels in dev mode).
+const DEMO_REPLIES = [
+  'Yes, I can hear you.',
+  "Let's ship it on Friday.",
+  "I'll send them tonight.",
+  'Soft launch first.',
+  "No, we're on track.",
+  'No, thanks everyone, bye.',
+];
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function bar(value) {
+  const wrap = el('span', 'dev-bar');
+  const fill = el('span', 'dev-bar-fill');
+  fill.style.width = `${Math.round(Math.max(0, Math.min(1, value || 0)) * 100)}%`;
+  wrap.appendChild(fill);
+  return wrap;
+}
+
+const devPanel = el('section', 'panel dev-panel');
+devPanel.setAttribute('aria-label', 'Developer view');
+devPanel.innerHTML = `
+  <div class="panel-header"><h2 class="panel-title">Developer view</h2><span class="dev-sub">what Hush is thinking</span></div>
+  <div class="dev-controls">
+    <label><input type="checkbox" data-opt="syllableHint"> syllable hint</label>
+    <label><input type="checkbox" data-opt="vote"> vote Carbon+Hydrogen</label>
+    <label><input type="checkbox" data-opt="rerank"> lips-only re-rank (+~5 s)</label>
+    <label>gate <input type="range" min="0" max="0.9" step="0.05" data-opt="gate"> <span class="dev-gate-val"></span></label>
+    <label><input type="checkbox" data-opt="saveClips"> save clips for eval (local)</label>
+  </div>
+  <div class="dev-cols">
+    <div><h3>Predicted replies (prior)</h3><div class="dev-preds"><em>waiting for the other side...</em></div></div>
+    <div><h3>Last read</h3><div class="dev-read"><em>mouth something...</em></div></div>
+  </div>
+  <div class="dev-intended" hidden></div>`;
+document.querySelector('.workspace')?.after(devPanel);
+
+function applyDevVisibility() {
+  devPanel.hidden = !devOpts.show;
+  updateIntendedHint();
+}
+devPanel.querySelectorAll('[data-opt]').forEach((input) => {
+  const key = input.getAttribute('data-opt');
+  if (input.type === 'checkbox') input.checked = !!devOpts[key];
+  else input.value = String(devOpts[key]);
+  const sync = () => {
+    devOpts[key] = input.type === 'checkbox' ? input.checked : Number(input.value);
+    devPanel.querySelector('.dev-gate-val').textContent = devOpts.gate.toFixed(2);
+    saveDevOpts();
+    updateIntendedHint();
+  };
+  input.addEventListener('input', sync);
+  input.addEventListener('change', sync);
+});
+devPanel.querySelector('.dev-gate-val').textContent = devOpts.gate.toFixed(2);
+
+// Toggle with Settings checkbox (added below) or Ctrl+Shift+D.
+const devToggleLabel = el('label', 'checkbox-field');
+devToggleLabel.innerHTML = '<input id="dev-toggle" type="checkbox"> <span>Developer view</span>';
+document.getElementById('test-voice-btn')?.before(devToggleLabel);
+const devToggle = document.getElementById('dev-toggle');
+devToggle.checked = devOpts.show;
+devToggle.addEventListener('change', () => { devOpts.show = devToggle.checked; saveDevOpts(); applyDevVisibility(); });
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey && e.shiftKey && (e.key === 'D' || e.key === 'd')) {
+    devOpts.show = !devOpts.show; devToggle.checked = devOpts.show; saveDevOpts(); applyDevVisibility(); e.preventDefault();
+  }
+});
+
+function updateIntendedHint() {
+  const box = devPanel.querySelector('.dev-intended');
+  const show = devOpts.show && devOpts.saveClips && demoActive && demoIdx >= 0 && DEMO_REPLIES[demoIdx];
+  box.hidden = !show;
+  if (show) box.textContent = `Eval mode: mouth exactly "${DEMO_REPLIES[demoIdx]}"`;
+}
+setInterval(updateIntendedHint, 500);
+
+function renderDevPredictions() {
+  const box = devPanel.querySelector('.dev-preds');
+  box.innerHTML = '';
+  if (!predictions.length) { box.appendChild(el('em', '', 'no predictions yet')); return; }
+  predictions.forEach((t, i) => {
+    const row = el('div', 'dev-row');
+    row.append(bar(predictionScores[i] ?? 0), el('span', 'dev-num', predictionScores[i] != null ? predictionScores[i].toFixed(2) : '-'), el('span', 'dev-text', t));
+    box.appendChild(row);
+  });
+}
+
+function renderDevRead(data, gated, capturedFrames) {
+  const box = devPanel.querySelector('.dev-read');
+  box.innerHTML = '';
+  const d = data.debug || {};
+  box.appendChild(el('div', 'dev-meta', `${data.model || '?'} · ${(data.latencyMs / 1000).toFixed(1)} s · ${lastCaptureStats.durationS}s, ~${lastCaptureStats.mouthOpenings} openings${d.reranked ? ` · re-rank ${(d.rerankMs / 1000).toFixed(1)} s` : ''}${d.voted ? ' · voted' : ''}${gated ? ' · GATED (not spoken)' : ''}`));
+  (data.candidates || []).forEach((c, i) => {
+    const row = el('div', `dev-row${i === 0 ? ' dev-top' : ''}`);
+    row.append(bar(c.confidence), el('span', 'dev-num', c.confidence.toFixed(2)), el('span', 'dev-text', c.text));
+    if (c.rerankScore != null) row.appendChild(el('span', 'dev-tag', `lips ${c.rerankScore.toFixed(2)}`));
+    if (c.predicted) row.appendChild(el('span', 'dev-tag dev-pred', 'predicted'));
+    box.appendChild(row);
+  });
+  const raw = (label, r) => {
+    if (!r) return;
+    const line = r.error ? `${label}: error` : `${label} (${(r.ms / 1000).toFixed(1)} s): ${r.candidates.map((c) => `${c.text} [${c.confidence.toFixed(2)}]`).join(' | ')}`;
+    box.appendChild(el('div', 'dev-raw', line));
+  };
+  raw('Carbon', d.primary);
+  raw('Hydrogen', d.backup);
+
+  if (devOpts.saveClips && demoActive && DEMO_REPLIES[demoIdx]) {
+    fetch('/api/evalclip', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        intended: DEMO_REPLIES[demoIdx],
+        frames: capturedFrames,
+        fps: FPS,
+        topic: topicInput.value.trim(),
+        conversation: getConversationTail(10),
+        predictions: [...predictions],
+        predictionScores: [...predictionScores],
+        durationS: lastCaptureStats.durationS,
+        mouthOpenings: lastCaptureStats.mouthOpenings,
+        live: { model: data.model, candidates: data.candidates, latencyMs: data.latencyMs },
+      }),
+    }).then((r) => r.ok && showToast('eval clip saved', 1200)).catch(() => {});
+  }
+}
+applyDevVisibility();

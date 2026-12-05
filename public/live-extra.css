@@ -435,3 +435,22 @@ input[type="checkbox"] { accent-color: var(--pink); width: 18px; height: 18px; }
 .said-hint { color: #6b5fa8; font-size: .85rem; }
 @keyframes said-pop { from { opacity: 0; transform: scale(.92) translateY(8px); } }
 .demo-toggle.is-active { background: #e2457d; color: #fff; }
+
+/* Developer view */
+.dev-panel { margin-top: 18px; }
+.dev-panel[hidden] { display: none !important; }
+.dev-sub { color: #6b5fa8; font-size: .85rem; }
+.dev-controls { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 6px 0 12px; font-size: .9rem; }
+.dev-controls label { display: inline-flex; align-items: center; gap: 6px; }
+.dev-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.dev-cols h3 { margin: 0 0 6px; font-size: .95rem; color: var(--ink, #2a1d6b); }
+.dev-row { display: grid; grid-template-columns: 90px 38px 1fr auto auto; align-items: center; gap: 8px; font-size: .9rem; padding: 2px 0; }
+.dev-top .dev-text { font-weight: 800; }
+.dev-bar { height: 8px; border-radius: 4px; background: #ece7fb; overflow: hidden; }
+.dev-bar-fill { display: block; height: 100%; background: linear-gradient(90deg, #8b5cf6, #e2457d); }
+.dev-num { font-variant-numeric: tabular-nums; color: #6b5fa8; }
+.dev-tag { font-size: .72rem; padding: 1px 6px; border-radius: 999px; background: #ece7fb; color: #2a1d6b; }
+.dev-pred { background: #ffe58f; }
+.dev-meta { font-size: .82rem; color: #6b5fa8; margin-bottom: 6px; }
+.dev-raw { font-size: .78rem; color: #6b5fa8; margin-top: 4px; word-break: break-word; }
+.dev-intended { margin-top: 10px; padding: 8px 12px; border-radius: 12px; background: #fff3b0; border: 2px solid #2a1d6b; font-weight: 700; }
