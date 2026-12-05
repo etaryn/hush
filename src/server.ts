@@ -123,7 +123,7 @@ app.post('/api/lipread', express.json({ limit: '12mb' }), async (req: Request, r
   }
   ai ??= new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
   const fps = typeof b.fps === 'number' && b.fps > 0 && b.fps <= 60 ? b.fps : 12;
-  const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max).replace(/s+/g, ' ').trim() : '');
+  const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max).replace(/\s+/g, ' ').trim() : '');
   const list = (v: unknown, n: number, max: number) => (Array.isArray(v) ? v.map((x) => str(x, max)).filter(Boolean).slice(-n) : []);
   const topic = str(b.topic, 200);
   const history = list(b.history, 5, 200);
