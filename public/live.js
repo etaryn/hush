@@ -182,8 +182,11 @@ const ttsCache = new Map();
 function geminiVoice() {
   return document.getElementById('gemini-voice')?.value || 'Kore';
 }
+function ttsKey(text, voice) {
+  return voice + '|' + String(text).toLowerCase().replace(/[^a-z0-9' ]/g, '').replace(/\s+/g, ' ').trim();
+}
 function fetchTts(text, voice) {
-  const key = voice + '|' + text;
+  const key = ttsKey(text, voice);
   if (!ttsCache.has(key)) {
     const p = fetch('/api/speak', {
       method: 'POST',
@@ -882,6 +885,17 @@ function schedulePredictions() {
   }, 400);
 }
 
+// Speculative speech: synthesise the likely replies in the background (one at a time) so that when the
+// lip read matches a prediction, Hush's voice plays instantly from cache.
+async function prewarmPredictionVoices(list, seq) {
+  const voice = geminiVoice();
+  if (voice === 'browser' || !speakCheckbox.checked) return;
+  for (const text of list) {
+    if (seq !== predictSeq) return; // a newer line arrived
+    await fetchTts(text, voice).catch(() => {});
+  }
+}
+
 async function fetchPredictions() {
   const conversation = getConversationTail(10);
   if (conversation.length === 0) return;
@@ -918,6 +932,7 @@ async function fetchPredictions() {
     predictions = Array.isArray(data.predictions) ? data.predictions.slice(0, 6) : [];
     predictionsStale = false;
     renderPredictions(false);
+    void prewarmPredictionVoices(predictions, seq);
   } catch (err) {
     if (err?.name === 'AbortError' || seq !== predictSeq) return;
     renderPredictions(false);

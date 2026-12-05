@@ -96,7 +96,9 @@ app.post('/api/clips', express.json({ limit: '50mb' }), async (req: Request, res
 });
 
 // ---- Live MVP: lip-read an utterance ----
-const LIPREAD_MODEL = process.env.HUSH_MODEL || 'gemini-4-hydrogen';
+const LIPREAD_MODEL = process.env.HUSH_MODEL || 'gemini-4-carbon';
+const BACKUP_MODEL = process.env.HUSH_BACKUP_MODEL || 'gemini-4-hydrogen';
+const CARBON_GRACE_MS = Number(process.env.HUSH_GRACE_MS) || 9000;
 const PRICE = { in: 1.5 / 1e6, out: 7.5 / 1e6 }; // gemini-4-hydrogen USD per token
 let ai: GoogleGenAI | null = null;
 let sessionCostUSD = 0;
@@ -164,7 +166,21 @@ app.post('/api/lipread', express.json({ limit: '12mb' }), async (req: Request, r
         `Candidate phrasebook: ${phrasebook.join(' | ')}`,
       ].filter(Boolean).join('. ');
   try {
-    const r = await lipread({ ai: client, conversational, model: LIPREAD_MODEL, frames, fps: effFps, context, mediaResolution: process.env.HUSH_MEDIA_RES || 'MEDIUM' });
+    // Race: Gemini 4 Carbon is the most accurate reader (offline: 8/12 top-3 vs Hydrogen 2/12) but has a slow tail,
+    // so Hydrogen runs in parallel as a backstop. Carbon wins if it answers within CARBON_GRACE_MS; after that,
+    // whichever model answers first is used.
+    const media = process.env.HUSH_MEDIA_RES || 'LOW';
+    const t0 = Date.now();
+    const primary = lipread({ ai: client, conversational, model: LIPREAD_MODEL, frames, fps: effFps, context, mediaResolution: media }).then((r) => ({ r, model: LIPREAD_MODEL }));
+    const backup = lipread({ ai: client, conversational, model: BACKUP_MODEL, frames, fps: effFps, context, mediaResolution: media }).then((r) => ({ r, model: BACKUP_MODEL }));
+    primary.catch(() => {});
+    backup.catch(() => {});
+    const grace = new Promise<null>((resolve) => setTimeout(() => resolve(null), CARBON_GRACE_MS));
+    let winner = await Promise.race([primary, grace]).catch(() => null);
+    if (!winner) winner = await Promise.any([primary, backup]);
+    const r = winner.r;
+    const usedModel = winner.model;
+    console.log(`lipread winner=${usedModel} after ${Date.now() - t0} ms`);
     const costUSD = r.inputTokens * PRICE.in + r.outputTokens * PRICE.out;
     sessionCostUSD += costUSD;
     console.log(`lipread ${frames.length} frames in=${r.inputTokens} out=${r.outputTokens} ${Math.round(r.latencyMs)} ms ${costUSD.toFixed(4)} (session ${sessionCostUSD.toFixed(3)})`);
@@ -172,7 +188,7 @@ app.post('/api/lipread', express.json({ limit: '12mb' }), async (req: Request, r
       .filter((c) => c && typeof c.text === 'string' && c.text.trim())
       .slice(0, 3)
       .map((c) => ({ text: c.text.trim(), confidence: Math.max(0, Math.min(1, Number(c.confidence) || 0)) }));
-    res.json({ candidates, latencyMs: Math.round(r.latencyMs), frames: frames.length, costUSD, sessionCostUSD, model: LIPREAD_MODEL });
+    res.json({ candidates, latencyMs: Date.now() - t0, frames: frames.length, costUSD, sessionCostUSD, model: usedModel });
   } catch (err: unknown) {
     console.error('lipread failed:', String((err as Error)?.message ?? err).slice(0, 300));
     res.status(502).json({ error: 'Lip-reading request failed' });
@@ -250,7 +266,7 @@ app.post('/api/speak', express.json({ limit: '16kb' }), async (req: Request, res
       method: 'POST',
       headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY, 'content-type': 'application/json' },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: `Say this naturally, in a calm, friendly meeting tone: ${text}` }] }],
+        contents: [{ parts: [{ text }] }],
         generationConfig: {
           responseModalities: ['AUDIO'],
           speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },

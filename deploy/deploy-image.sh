@@ -13,5 +13,5 @@ docker push "$IMG"
 gcloud run deploy "$SERVICE" --project "$PROJECT_ID" --image "$IMG" --region "$REGION" \
   --allow-unauthenticated --min-instances 0 --max-instances 2 --concurrency 20 --cpu 1 --memory 512Mi \
   --timeout 300 --set-secrets GEMINI_API_KEY=gemini-api-key:latest \
-  --set-env-vars HUSH_MODEL=gemini-4-hydrogen,ENABLE_RECORDER=0,HUSH_MAX_CALLS=1000 --quiet
+  --set-env-vars HUSH_MODEL=gemini-4-carbon,HUSH_BACKUP_MODEL=gemini-4-hydrogen,HUSH_MEDIA_RES=LOW,ENABLE_RECORDER=0,HUSH_MAX_CALLS=1000 --quiet
 gcloud run services describe "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --format 'value(status.url)'
