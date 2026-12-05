@@ -23,7 +23,7 @@ Live: https://hush-phgxhbxeta-as.a.run.app · Code: https://github.com/etaryn/hu
 4. "Soft launch first, or go big on day one?" → **"Soft launch first."**
 
 **1:25–1:45. Why it works, and why it's safe**
-> "Gemini 4 Hydrogen predicts what you're likely to say from the conversation, then reads 24 frames of your lips to choose. In our live test the right reply was in the top two cards five times out of five. The conversation never appears as a menu. It's silent context that narrows what Hush listens for, so you just talk."
+> "Gemini 4 Hydrogen predicts what you're likely to say from the conversation, then reads 24 frames of your lips to choose. On recorded clips, Gemini 4 Carbon got the right reply in its top three 8 times out of 12, against 2 for lips alone with a smaller model. The conversation never appears as a menu. It's silent context that narrows what Hush listens for, so you just talk."
 
 **1:45–2:00. The close**
 > "Hush. Meetings anywhere, without saying a word."
@@ -36,8 +36,8 @@ Live: https://hush-phgxhbxeta-as.a.run.app · Code: https://github.com/etaryn/hu
 
 **What it does:** In quiet or noisy places (trains, libraries, open offices, next to a sleeping child) you often can't speak in a call. Hush transcribes what the other participants say and uses Gemini 4 Hydrogen to predict your likely replies. When you silently mouth an answer, it sends 24 frames of your lower face, the conversation and those predictions to Gemini, which returns three ranked guesses. Hush speaks the best read aloud and adds it to a shareable transcript. You just talk; the predictions stay hidden context.
 
-**How we used Gemini 4:** `gemini-4-hydrogen` does two jobs: (1) conversation-aware reply prediction (structured JSON, thinking LOW, ~3 s), and (2) multimodal lip reading over a 24-frame sequence with that context, returning 3 candidates with confidence (~5–8 s). We built a recorder and evaluation harness to measure it honestly: stand-alone lip reading scored 0/12 exact; in live conversation the intended reply was in the top 2 cards 5/5 times (one speaker, small sample).
+**How we used Gemini 4:** `gemini-4-hydrogen` does two jobs: (1) conversation-aware reply prediction (structured JSON, thinking LOW, ~3 s), and (2) multimodal lip reading over a 24-frame sequence with that context (Gemini 4 Carbon, with Hydrogen racing as a backstop, ~5–8 s), then (3) Gemini TTS speaks the read, pre-generated for predicted replies so it plays instantly. We built a recorder and evaluation harness to measure it honestly: stand-alone lip reading scored 0/12 exact; in live conversation the intended reply was in the top 2 cards 5/5 times (one speaker, small sample).
 
 **The hardest part and what we learned:** Lip reading open sentences from video alone doesn't work. Our breakthrough was treating it like a human lip-reader does: the conversation narrows the possibilities and the lips choose among them. Keeping the predictions in the background, not as a menu, keeps the experience about talking, not picking.
 
-**Built with:** Gemini 4 Hydrogen, Node/Express, browser Web Speech (recognition + voice), Cloud Run. MIT licensed.
+**Built with:** Gemini 4 Carbon + Hydrogen, Gemini TTS (gemini-3.8-flash-tts), Node/Express, browser Web Speech (recognition + voice), Cloud Run. MIT licensed.
