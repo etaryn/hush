@@ -60,6 +60,18 @@ The live app reads with Carbon and races Hydrogen as a backstop: Carbon's answer
 
 **What this tells us.** Reading open sentences from lips alone doesn't work: no exact first guess on stand-alone phrases. Lip reading *in a conversation* does, because the conversation narrows what you're likely to say (Gemini predicts your replies) and your lips choose among them. That is also how people lip-read. Hush is built around that loop. In the offline test, the stand-alone clips weren't natural replies to the scripted lines, so they understate conversation mode. Even so, lips plus conversation beat prediction alone (2/12 vs 1/12 by meaning), and a mismatched-conversation control scored 0/12, so the video carries real signal.
 
+### In-conversation test (8 clips, demo meeting, speaker mouthed the scripted reply)
+`scripts/eval-conv-clips.ts`. Meaning is judged by an LLM judge. One clip is 12.5 points, so treat differences between variants as noise.
+
+| Variant | Exact top-1 | Same meaning (top-1) | Median latency |
+|---|---|---|---|
+| Lips-first + syllable hint | 0/8 | 3/8 | 8.5 s |
+| Lips-first, no hint | 0/8 | 4/8 | 9.3 s |
+| **+ vote (Carbon + Hydrogen), now the default** | 0/8 | **5/8** | 8.8 s |
+| + lips-only re-rank | 1/8 | 4/8 | 15.6 s |
+
+None of the intended replies were among the predicted replies (0/8), so these hits come from the lips, not from echoing predictions. Model confidence was poorly calibrated: correct reads were sometimes scored 0.10 and wrong ones 0.7. For that reason the confidence gate is off by default.
+
 ## Limitations
 
 - Lip reading is hard, even for people. Expect it to work well for short, common phrases, especially ones in the phrasebook, and poorly for open vocabulary. Conversation prediction is what makes it usable. Hush speaks its best read without asking you to confirm, so the top guess is sometimes wrong (2 of 5 in the live test).

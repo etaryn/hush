@@ -1383,9 +1383,9 @@ window.__hushLive = {
 // ---------------------------------------------------------------------------
 let lastCaptureStats = { durationS: 0, mouthOpenings: 0 };
 let predictionScores = [];
-const DEV_KEY = 'hush.dev.v1';
+const DEV_KEY = 'hush.dev.v2';
 const devOpts = Object.assign(
-  { show: new URLSearchParams(location.search).has('dev'), vote: false, rerank: false, syllableHint: true, gate: 0.3, saveClips: false },
+  { show: new URLSearchParams(location.search).has('dev'), vote: true, rerank: false, syllableHint: false, gate: 0, saveClips: false },
   (() => { try { return JSON.parse(localStorage.getItem(DEV_KEY) || '{}'); } catch { return {}; } })(),
 );
 if (new URLSearchParams(location.search).has('dev')) devOpts.show = true;
