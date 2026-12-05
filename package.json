@@ -1,0 +1,29 @@
+{
+  "name": "hush",
+  "version": "1.0.0",
+  "description": "Hush: mouth it silently, Hush reads your lips and says it.",
+  "scripts": {
+    "rec": "tsx src/server.ts",
+    "eval": "tsx scripts/eval.ts",
+    "typecheck": "tsc --noEmit",
+    "start": "tsx src/server.ts",
+    "dev": "tsx src/server.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@google/genai": "3.7.0",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "tsx": "^4.23.15"
+  },
+  "private": true,
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.11",
+    "puppeteer-core": "^26.0.0",
+    "typescript": "^7.0.2"
+  }
+}

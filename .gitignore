@@ -1,0 +1,9 @@
+.env
+clips/
+data/
+node_modules/
+dist/
+.env.*
+!.env.example
+*.log
+*.pdf

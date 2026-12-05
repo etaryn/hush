@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Hush — Mouth it. Hush says it.</title>
+  <link rel="stylesheet" href="/live.css" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Ccircle cx=%228%22 cy=%228%22 r=%227%22 fill=%22%234f8cff%22/%3E%3C/svg%3E">
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="brand">
+        <span class="wordmark">Hush</span>
+        <span class="tagline">Mouth it. Hush says it.</span>
+      </div>
+      <div class="header-meta">
+        <span id="status-pill" class="status-pill" data-status="idle">camera ready</span>
+        <span id="session-cost" class="session-cost" title="Session API cost">$0.000</span>
+        <button id="settings-toggle" type="button" class="btn btn-ghost" aria-expanded="false" aria-controls="settings-panel">
+          Settings
+        </button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <!-- Left column: Webcam + Capture controls -->
+      <section class="panel camera-panel" aria-label="Camera and capture">
+        <div class="video-stage" id="video-stage">
+          <video id="preview" autoplay playsinline muted></video>
+          <div class="mouth-box" id="mouth-box" aria-hidden="true">
+            <span class="mouth-hint">Keep your mouth inside the box</span>
+          </div>
+          <div class="rec-badge" id="rec-badge" hidden>
+            <span class="rec-dot"></span>
+            <span id="rec-timer">0.0s</span>
+          </div>
+          <div class="camera-error" id="camera-error" hidden>
+            <p class="camera-error-title">Camera access denied</p>
+            <p class="camera-error-desc">Allow webcam access in your browser settings and reload to use Hush.</p>
+          </div>
+        </div>
+
+        <div class="capture-controls">
+          <button id="hold-btn" type="button" class="btn btn-primary hold-btn">
+            Hold to mouth
+          </button>
+          <p class="hold-hint">or hold <kbd>SPACE</kbd></p>
+        </div>
+
+        <div class="auto-bar">
+          <label class="toggle-label">
+            <input type="checkbox" id="auto-toggle" />
+            <span>Auto (hands-free)</span>
+          </label>
+          <div class="motion-meter" title="Live mouth motion">
+            <div class="motion-fill" id="motion-fill"></div>
+          </div>
+          <label class="threshold-label" title="Motion sensitivity threshold">
+            <span>Sens</span>
+            <input type="range" id="auto-threshold" min="4" max="35" step="1" value="12" />
+          </label>
+        </div>
+      </section>
+
+      <!-- Centre/right: Candidates + Captions -->
+      <div class="right-column">
+        <section class="panel candidates-panel" aria-label="Lip-reading candidates">
+          <div class="panel-header">
+            <h2 class="panel-title">Candidates</h2>
+            <span id="latency-label" class="latency-label"></span>
+          </div>
+
+          <div id="candidates-area" class="candidates-area" aria-live="polite">
+            <div class="idle-state">
+              <p>Hold <kbd>SPACE</kbd> and silently mouth a sentence</p>
+            </div>
+          </div>
+
+          <form id="correction-form" class="correction-form">
+            <input
+              id="correction-input"
+              type="text"
+              class="input"
+              placeholder="Or type a correction and press Enter"
+              autocomplete="off"
+            />
+          </form>
+        </section>
+
+        <section class="panel captions-panel" aria-label="Live captions">
+          <div class="panel-header">
+            <h2 class="panel-title">Captions</h2>
+            <div class="panel-actions">
+              <button id="popout-btn" type="button" class="btn btn-ghost btn-sm">Pop out captions</button>
+              <button id="copy-btn" type="button" class="btn btn-ghost btn-sm">Copy transcript</button>
+            </div>
+          </div>
+          <div id="captions-list" class="captions-list" aria-live="polite"></div>
+        </section>
+      </div>
+
+      <!-- Settings drawer / side card -->
+      <aside id="settings-panel" class="panel settings-panel" aria-label="Settings" hidden>
+        <div class="panel-header">
+          <h2 class="panel-title">Settings</h2>
+        </div>
+
+        <div class="settings-body">
+          <label class="field">
+            <span class="field-label">Meeting topic</span>
+            <input id="topic-input" type="text" class="input" placeholder="e.g. Q3 product roadmap" />
+          </label>
+
+          <label class="field">
+            <span class="field-label">My phrases (one per line)</span>
+            <textarea id="phrasebook-input" class="input textarea" rows="4" placeholder="Sounds good to me&#10;Can you share your screen?"></textarea>
+          </label>
+
+          <label class="field">
+            <span class="field-label">Voice</span>
+            <select id="voice-select" class="input"></select>
+          </label>
+
+          <label class="field">
+            <span class="field-label">Speech rate <span id="rate-value">1.0</span>x</span>
+            <input id="rate-slider" type="range" min="0.8" max="1.3" step="0.05" value="1.0" />
+          </label>
+
+          <label class="checkbox-field">
+            <input id="speak-checkbox" type="checkbox" checked />
+            <span>Speak confirmed text</span>
+          </label>
+
+          <button id="test-voice-btn" type="button" class="btn btn-ghost">Test voice</button>
+        </div>
+      </aside>
+    </main>
+
+    <footer class="footer">
+      Voice: your browser's built-in speech synthesis. Lip reading: Gemini. Video frames are sent only to Gemini for reading and are not stored.
+    </footer>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="/live.js"></script>
+</body>
+</html>

@@ -1,0 +1,776 @@
+const FPS = 12;
+const MAX_DURATION_MS = 8_000;
+const MIN_FRAMES = 6;
+const MAX_CROP_WIDTH = 320;
+const CROP = { x: 0.3, y: 0.5, w: 0.4, h: 0.4 };
+const AUTO_PRE_ROLL = 3;
+const AUTO_HIGH_FRAMES = 3;
+const AUTO_SILENCE_MS = 700;
+const AUTO_CONFIRM_MS = 1500;
+const STORAGE_KEY = 'hush.live.settings.v1';
+
+// DOM elements
+const videoEl = document.getElementById('preview');
+const mouthBoxEl = document.getElementById('mouth-box');
+const recBadgeEl = document.getElementById('rec-badge');
+const recTimerEl = document.getElementById('rec-timer');
+const cameraErrorEl = document.getElementById('camera-error');
+const holdBtn = document.getElementById('hold-btn');
+const autoToggle = document.getElementById('auto-toggle');
+const autoThresholdInput = document.getElementById('auto-threshold');
+const motionFillEl = document.getElementById('motion-fill');
+
+const statusPillEl = document.getElementById('status-pill');
+const sessionCostEl = document.getElementById('session-cost');
+const latencyLabelEl = document.getElementById('latency-label');
+const candidatesAreaEl = document.getElementById('candidates-area');
+const correctionForm = document.getElementById('correction-form');
+const correctionInput = document.getElementById('correction-input');
+
+const captionsListEl = document.getElementById('captions-list');
+const popoutBtn = document.getElementById('popout-btn');
+const copyBtn = document.getElementById('copy-btn');
+
+const workspaceEl = document.querySelector('.workspace');
+const settingsToggleBtn = document.getElementById('settings-toggle');
+const settingsPanelEl = document.getElementById('settings-panel');
+const topicInput = document.getElementById('topic-input');
+const phrasebookInput = document.getElementById('phrasebook-input');
+const voiceSelect = document.getElementById('voice-select');
+const rateSlider = document.getElementById('rate-slider');
+const rateValueEl = document.getElementById('rate-value');
+const speakCheckbox = document.getElementById('speak-checkbox');
+const testVoiceBtn = document.getElementById('test-voice-btn');
+const toastContainer = document.getElementById('toast-container');
+
+// Capture canvases
+const canvas = document.createElement('canvas');
+const ctx = canvas.getContext('2d');
+const motionCanvas = document.createElement('canvas');
+motionCanvas.width = 64;
+motionCanvas.height = 48;
+const motionCtx = motionCanvas.getContext('2d', { willReadFrequently: true });
+
+// State
+let status = 'camera ready';
+let isCapturing = false;
+let captureSource = null; // 'manual' | 'auto'
+let captureTimer = null;
+let maxTimer = null;
+let startedAt = 0;
+let frames = [];
+
+let candidates = [];
+let captions = [];
+let history = [];
+let sessionCostUSD = 0;
+
+let requestSeq = 0;
+let activeAbortController = null;
+let autoConfirmTimer = null;
+let autoConfirmRaf = null;
+
+// Auto mode state
+let autoMonitorTimer = null;
+let prevGray = null;
+let preRollFrames = [];
+let consecutiveHigh = 0;
+let lastHighMotionAt = 0;
+
+const captionsChannel = typeof BroadcastChannel !== 'undefined'
+  ? new BroadcastChannel('hush-captions')
+  : null;
+
+function setStatus(nextStatus, kind = 'idle') {
+  status = nextStatus;
+  statusPillEl.textContent = nextStatus;
+  statusPillEl.dataset.status = kind;
+}
+
+function showToast(message, durationMs = 3000) {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = message;
+  toastContainer.appendChild(el);
+  setTimeout(() => {
+    el.remove();
+  }, durationMs);
+}
+
+// Settings persistence
+function loadSettings() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) || {};
+  } catch {
+    return {};
+  }
+}
+
+function saveSettings() {
+  const data = {
+    topic: topicInput.value,
+    phrasebook: phrasebookInput.value,
+    voiceURI: voiceSelect.value,
+    rate: Number(rateSlider.value),
+    speak: speakCheckbox.checked,
+  };
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function populateVoices() {
+  if (!('speechSynthesis' in window)) return;
+  const voices = window.speechSynthesis.getVoices();
+  const saved = loadSettings().voiceURI;
+  const current = voiceSelect.value || saved;
+
+  voiceSelect.innerHTML = '';
+  if (voices.length === 0) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = 'Default browser voice';
+    voiceSelect.appendChild(opt);
+    return;
+  }
+
+  let preferredIndex = 0;
+  voices.forEach((voice, idx) => {
+    const opt = document.createElement('option');
+    opt.value = voice.voiceURI;
+    opt.textContent = `${voice.name} (${voice.lang})`;
+    voiceSelect.appendChild(opt);
+
+    if (current && voice.voiceURI === current) {
+      preferredIndex = idx;
+    } else if (!current && voice.lang && voice.lang.toLowerCase().startsWith('en') && preferredIndex === 0) {
+      preferredIndex = idx;
+    }
+  });
+
+  voiceSelect.selectedIndex = preferredIndex;
+}
+
+function speakText(text) {
+  if (!speakCheckbox.checked || !('speechSynthesis' in window) || !text) return;
+  const synth = window.speechSynthesis;
+  synth.cancel();
+
+  const utterance = new SpeechSynthesisUtterance(text);
+  const voices = synth.getVoices();
+  const selected = voices.find((v) => v.voiceURI === voiceSelect.value);
+  if (selected) utterance.voice = selected;
+  utterance.rate = Number(rateSlider.value) || 1.0;
+
+  setStatus('speaking', 'speaking');
+  utterance.onend = () => {
+    if (!isCapturing) setStatus('camera ready', 'idle');
+  };
+  utterance.onerror = () => {
+    if (!isCapturing) setStatus('camera ready', 'idle');
+  };
+  synth.speak(utterance);
+}
+
+// Camera & frame capture
+async function initCamera() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    cameraErrorEl.hidden = false;
+    setStatus('camera unavailable', 'error');
+    return;
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+      audio: false,
+    });
+    videoEl.srcObject = stream;
+    cameraErrorEl.hidden = true;
+    setStatus('camera ready', 'idle');
+  } catch {
+    cameraErrorEl.hidden = false;
+    setStatus('camera denied', 'error');
+  }
+}
+
+function grabMouthFrame() {
+  if (!ctx || !videoEl.videoWidth || !videoEl.videoHeight) return null;
+
+  const sx = Math.round(videoEl.videoWidth * CROP.x);
+  const sy = Math.round(videoEl.videoHeight * CROP.y);
+  const sw = Math.round(videoEl.videoWidth * CROP.w);
+  const sh = Math.round(videoEl.videoHeight * CROP.h);
+  if (sw <= 0 || sh <= 0) return null;
+
+  const outW = Math.min(MAX_CROP_WIDTH, sw);
+  const outH = Math.max(1, Math.round((sh * outW) / sw));
+
+  if (canvas.width !== outW || canvas.height !== outH) {
+    canvas.width = outW;
+    canvas.height = outH;
+  }
+
+  ctx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, outW, outH);
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+  return dataUrl.slice(dataUrl.indexOf(',') + 1);
+}
+
+function updateRecTimer() {
+  const elapsed = ((performance.now() - startedAt) / 1000).toFixed(1);
+  recTimerEl.textContent = `${elapsed}s`;
+}
+
+function captureFrameTick() {
+  const b64 = grabMouthFrame();
+  if (b64) {
+    frames.push(b64);
+    updateRecTimer();
+  }
+}
+
+function startCapture(source = 'manual', initialFrames = []) {
+  if (isCapturing) return;
+  if (!videoEl.srcObject) {
+    showToast('Camera is not ready.');
+    return;
+  }
+
+  // Cancel any in-flight request or auto-confirm
+  cancelAutoConfirm();
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
+  }
+  requestSeq += 1;
+
+  isCapturing = true;
+  captureSource = source;
+  frames = [...initialFrames];
+  startedAt = performance.now();
+
+  mouthBoxEl.classList.add('capturing');
+  holdBtn.classList.add('capturing');
+  holdBtn.textContent = 'Listening...';
+  recBadgeEl.hidden = false;
+  setStatus('listening', 'listening');
+  updateRecTimer();
+
+  captureFrameTick();
+  captureTimer = setInterval(captureFrameTick, 1000 / FPS);
+  maxTimer = setTimeout(() => {
+    void stopCapture();
+  }, MAX_DURATION_MS);
+}
+
+async function stopCapture() {
+  if (!isCapturing) return;
+  isCapturing = false;
+  captureSource = null;
+
+  clearInterval(captureTimer);
+  clearTimeout(maxTimer);
+  captureTimer = null;
+  maxTimer = null;
+
+  mouthBoxEl.classList.remove('capturing');
+  holdBtn.classList.remove('capturing');
+  holdBtn.textContent = 'Hold to mouth';
+  recBadgeEl.hidden = true;
+
+  const captured = frames;
+  frames = [];
+
+  if (captured.length < MIN_FRAMES) {
+    setStatus('camera ready', 'idle');
+    showToast('Too short - hold while you mouth the whole phrase');
+    return;
+  }
+
+  await sendLipreadRequest(captured);
+}
+
+async function sendLipreadRequest(capturedFrames) {
+  const seq = ++requestSeq;
+  activeAbortController = new AbortController();
+
+  setStatus('reading lips...', 'reading');
+  renderSkeleton();
+  latencyLabelEl.textContent = '';
+
+  const phrasebook = phrasebookInput.value
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  try {
+    const res = await fetch('/api/lipread', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: activeAbortController.signal,
+      body: JSON.stringify({
+        frames: capturedFrames,
+        fps: FPS,
+        topic: topicInput.value.trim(),
+        history: history.slice(-5),
+        phrasebook,
+      }),
+    });
+
+    const data = await res.json();
+    if (seq !== requestSeq) return;
+
+    if (!res.ok) {
+      throw new Error(data?.error || `Request failed (${res.status})`);
+    }
+
+    if (typeof data.sessionCostUSD === 'number') {
+      sessionCostUSD = data.sessionCostUSD;
+      sessionCostEl.textContent = `$${sessionCostUSD.toFixed(3)}`;
+    }
+
+    if (typeof data.latencyMs === 'number') {
+      latencyLabelEl.textContent = `read in ${(data.latencyMs / 1000).toFixed(1)} s`;
+    }
+
+    candidates = Array.isArray(data.candidates) ? data.candidates.slice(0, 3) : [];
+    setStatus('camera ready', 'idle');
+    renderCandidates();
+  } catch (err) {
+    if (err?.name === 'AbortError' || seq !== requestSeq) return;
+    setStatus('camera ready', 'idle');
+    renderIdle();
+    showToast(err?.message || 'Lip-reading failed');
+  } finally {
+    if (seq === requestSeq) {
+      activeAbortController = null;
+    }
+  }
+}
+
+// Candidates rendering & auto-confirm
+function cancelAutoConfirm() {
+  if (autoConfirmTimer) {
+    clearTimeout(autoConfirmTimer);
+    autoConfirmTimer = null;
+  }
+  if (autoConfirmRaf) {
+    cancelAnimationFrame(autoConfirmRaf);
+    autoConfirmRaf = null;
+  }
+  const ring = candidatesAreaEl.querySelector('.countdown-ring');
+  if (ring) ring.remove();
+}
+
+function renderIdle() {
+  cancelAutoConfirm();
+  candidates = [];
+  latencyLabelEl.textContent = '';
+  candidatesAreaEl.innerHTML = `
+    <div class="idle-state">
+      <p>Hold <kbd>SPACE</kbd> and silently mouth a sentence</p>
+    </div>
+  `;
+}
+
+function renderSkeleton() {
+  cancelAutoConfirm();
+  candidates = [];
+  candidatesAreaEl.innerHTML = `
+    <div class="skeleton-wrap">
+      <div class="skeleton-label">Reading lips...</div>
+      <div class="skeleton-card"></div>
+      <div class="skeleton-card"></div>
+    </div>
+  `;
+}
+
+function renderCandidates() {
+  cancelAutoConfirm();
+  if (candidates.length === 0) {
+    renderIdle();
+    showToast('No speech detected. Try again.');
+    return;
+  }
+
+  candidatesAreaEl.innerHTML = '';
+  candidates.forEach((cand, idx) => {
+    const pct = Math.round((cand.confidence || 0) * 100);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'candidate-card';
+    btn.dataset.index = String(idx);
+
+    const badge = document.createElement('span');
+    badge.className = 'candidate-badge';
+    badge.textContent = String(idx + 1);
+
+    const main = document.createElement('div');
+    main.className = 'candidate-main';
+
+    const textEl = document.createElement('div');
+    textEl.className = 'candidate-text';
+    textEl.textContent = cand.text;
+
+    const meta = document.createElement('div');
+    meta.className = 'candidate-meta';
+
+    const bar = document.createElement('div');
+    bar.className = 'confidence-bar';
+    const fill = document.createElement('div');
+    fill.className = 'confidence-fill';
+    fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    bar.appendChild(fill);
+
+    const pctEl = document.createElement('span');
+    pctEl.className = 'confidence-pct';
+    pctEl.textContent = `${pct}%`;
+
+    meta.append(bar, pctEl);
+    main.append(textEl, meta);
+    btn.append(badge, main);
+
+    if (idx === 0 && (cand.confidence || 0) >= 0.8) {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('class', 'countdown-ring');
+      svg.setAttribute('viewBox', '0 0 28 28');
+      svg.innerHTML = `
+        <circle class="ring-bg" cx="14" cy="14" r="11"></circle>
+        <circle class="ring-fg" cx="14" cy="14" r="11"></circle>
+      `;
+      btn.appendChild(svg);
+      startAutoConfirm(svg.querySelector('.ring-fg'));
+    }
+
+    btn.addEventListener('click', () => confirmCandidate(idx));
+    candidatesAreaEl.appendChild(btn);
+  });
+}
+
+function startAutoConfirm(ringFg) {
+  const circumference = 2 * Math.PI * 11;
+  const start = performance.now();
+
+  function tick(now) {
+    const progress = Math.min(1, (now - start) / AUTO_CONFIRM_MS);
+    if (ringFg) {
+      ringFg.style.strokeDashoffset = String(circumference * progress);
+    }
+    if (progress < 1) {
+      autoConfirmRaf = requestAnimationFrame(tick);
+    }
+  }
+
+  autoConfirmRaf = requestAnimationFrame(tick);
+  autoConfirmTimer = setTimeout(() => {
+    confirmCandidate(0);
+  }, AUTO_CONFIRM_MS);
+}
+
+function confirmText(text) {
+  const clean = String(text || '').trim();
+  if (!clean) return;
+
+  cancelAutoConfirm();
+  appendCaption(clean);
+  history.push(clean);
+  if (history.length > 5) history = history.slice(-5);
+
+  speakText(clean);
+  renderIdle();
+}
+
+function confirmCandidate(index) {
+  const cand = candidates[index];
+  if (!cand) return;
+  confirmText(cand.text);
+}
+
+// Captions & Pop-out
+function formatTime(date = new Date()) {
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function appendCaption(text) {
+  const entry = { text, time: formatTime() };
+  captions.push(entry);
+
+  const line = document.createElement('div');
+  line.className = 'caption-line';
+
+  const timeEl = document.createElement('span');
+  timeEl.className = 'caption-time';
+  timeEl.textContent = entry.time;
+
+  const textEl = document.createElement('span');
+  textEl.textContent = entry.text;
+
+  line.append(timeEl, textEl);
+  captionsListEl.appendChild(line);
+  captionsListEl.scrollTop = captionsListEl.scrollHeight;
+
+  captionsChannel?.postMessage({ type: 'append', entry });
+}
+
+function openPopoutCaptions() {
+  const win = window.open('', 'hush-captions', 'width=680,height=380');
+  if (!win) {
+    showToast('Pop-up blocked by browser');
+    return;
+  }
+
+  win.document.write(`<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Hush Captions</title>
+  <style>
+    body { margin: 0; padding: 20px; background: #08090c; color: #fff; font-family: system-ui, sans-serif; }
+    #list { display: flex; flex-direction: column; gap: 12px; }
+    .line { display: flex; gap: 12px; align-items: baseline; font-size: 1.5rem; line-height: 1.4; }
+    .time { font-size: 0.85rem; color: #949cb0; font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+  <div id="list"></div>
+  <script>
+    const list = document.getElementById('list');
+    function add(entry) {
+      const div = document.createElement('div');
+      div.className = 'line';
+      const t = document.createElement('span');
+      t.className = 'time';
+      t.textContent = entry.time;
+      const s = document.createElement('span');
+      s.textContent = entry.text;
+      div.append(t, s);
+      list.appendChild(div);
+      window.scrollTo(0, document.body.scrollHeight);
+    }
+    const ch = new BroadcastChannel('hush-captions');
+    ch.onmessage = (e) => {
+      if (e.data?.type === 'append') add(e.data.entry);
+      if (e.data?.type === 'sync') {
+        list.innerHTML = '';
+        (e.data.captions || []).forEach(add);
+      }
+    };
+  </script>
+</body>
+</html>`);
+  win.document.close();
+  captionsChannel?.postMessage({ type: 'sync', captions });
+}
+
+// Auto hands-free motion detection
+function computeMotionEnergy() {
+  if (!motionCtx || !videoEl.videoWidth || !videoEl.videoHeight) return 0;
+  const sx = Math.round(videoEl.videoWidth * CROP.x);
+  const sy = Math.round(videoEl.videoHeight * CROP.y);
+  const sw = Math.round(videoEl.videoWidth * CROP.w);
+  const sh = Math.round(videoEl.videoHeight * CROP.h);
+  if (sw <= 0 || sh <= 0) return 0;
+
+  motionCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, 64, 48);
+  const data = motionCtx.getImageData(0, 0, 64, 48).data;
+  const gray = new Uint8Array(64 * 48);
+  let diffSum = 0;
+
+  for (let i = 0, p = 0; i < gray.length; i += 1, p += 4) {
+    const g = (data[p] * 77 + data[p + 1] * 150 + data[p + 2] * 29) >> 8;
+    gray[i] = g;
+    if (prevGray) diffSum += Math.abs(g - prevGray[i]);
+  }
+
+  const energy = prevGray ? diffSum / gray.length : 0;
+  prevGray = gray;
+  return energy;
+}
+
+function autoMonitorTick() {
+  const energy = computeMotionEnergy();
+  motionFillEl.style.width = `${Math.min(100, (energy / 35) * 100)}%`;
+
+  const threshold = Number(autoThresholdInput.value) || 12;
+  const b64 = grabMouthFrame();
+  if (b64) {
+    preRollFrames.push(b64);
+    if (preRollFrames.length > AUTO_PRE_ROLL) preRollFrames.shift();
+  }
+
+  if (!isCapturing) {
+    if (energy >= threshold) {
+      consecutiveHigh += 1;
+      if (consecutiveHigh >= AUTO_HIGH_FRAMES) {
+        consecutiveHigh = 0;
+        lastHighMotionAt = performance.now();
+        startCapture('auto', preRollFrames);
+      }
+    } else {
+      consecutiveHigh = 0;
+    }
+  } else if (captureSource === 'auto') {
+    if (energy >= threshold) {
+      lastHighMotionAt = performance.now();
+    } else if (performance.now() - lastHighMotionAt >= AUTO_SILENCE_MS) {
+      void stopCapture();
+    }
+  }
+}
+
+function setAutoMode(enabled) {
+  if (autoMonitorTimer) {
+    clearInterval(autoMonitorTimer);
+    autoMonitorTimer = null;
+  }
+  prevGray = null;
+  preRollFrames = [];
+  consecutiveHigh = 0;
+  motionFillEl.style.width = '0%';
+
+  if (enabled) {
+    autoMonitorTimer = setInterval(autoMonitorTick, 1000 / FPS);
+  }
+}
+
+// Event listeners
+holdBtn.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  holdBtn.setPointerCapture?.(e.pointerId);
+  startCapture('manual');
+});
+
+holdBtn.addEventListener('pointerup', () => {
+  if (captureSource === 'manual') void stopCapture();
+});
+
+holdBtn.addEventListener('pointercancel', () => {
+  if (captureSource === 'manual') void stopCapture();
+});
+
+autoToggle.addEventListener('change', () => {
+  setAutoMode(autoToggle.checked);
+});
+
+correctionInput.addEventListener('input', () => {
+  cancelAutoConfirm();
+});
+
+correctionForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = correctionInput.value.trim();
+  if (!text) return;
+  correctionInput.value = '';
+  confirmText(text);
+});
+
+popoutBtn.addEventListener('click', openPopoutCaptions);
+
+copyBtn.addEventListener('click', async () => {
+  const text = captions.map((c) => `[${c.time}] ${c.text}`).join('\n');
+  if (!text) {
+    showToast('No captions to copy yet');
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast('Transcript copied');
+  } catch {
+    showToast('Could not copy to clipboard');
+  }
+});
+
+settingsToggleBtn.addEventListener('click', () => {
+  const isOpen = settingsPanelEl.hidden;
+  settingsPanelEl.hidden = !isOpen;
+  workspaceEl.classList.toggle('settings-open', isOpen);
+  settingsToggleBtn.setAttribute('aria-expanded', String(isOpen));
+});
+
+[topicInput, phrasebookInput, voiceSelect, speakCheckbox].forEach((el) => {
+  el.addEventListener('change', saveSettings);
+});
+
+rateSlider.addEventListener('input', () => {
+  rateValueEl.textContent = Number(rateSlider.value).toFixed(2).replace(/\.00$/, '.0');
+  saveSettings();
+});
+
+testVoiceBtn.addEventListener('click', () => {
+  speakText('Hello, this is Hush speaking for you.');
+});
+
+// Keyboard shortcuts
+document.addEventListener('keydown', (e) => {
+  const tag = document.activeElement?.tagName;
+  const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+
+  if (e.key === 'Escape') {
+    if (document.activeElement === correctionInput) {
+      correctionInput.value = '';
+      correctionInput.blur();
+      renderIdle();
+      return;
+    }
+    if (!inInput && candidates.length > 0) {
+      renderIdle();
+    }
+    return;
+  }
+
+  if (inInput) return;
+
+  if (e.code === 'Space') {
+    e.preventDefault();
+    if (!e.repeat && !isCapturing) {
+      startCapture('manual');
+    }
+    return;
+  }
+
+  if ((e.key === '1' || e.key === '2' || e.key === '3') && candidates.length > 0) {
+    e.preventDefault();
+    cancelAutoConfirm();
+    confirmCandidate(Number(e.key) - 1);
+  }
+});
+
+document.addEventListener('keyup', (e) => {
+  const tag = document.activeElement?.tagName;
+  const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  if (inInput) return;
+
+  if (e.code === 'Space' && isCapturing && captureSource === 'manual') {
+    e.preventDefault();
+    void stopCapture();
+  }
+});
+
+// Init
+const saved = loadSettings();
+if (saved.topic) topicInput.value = saved.topic;
+if (saved.phrasebook) phrasebookInput.value = saved.phrasebook;
+if (typeof saved.rate === 'number') {
+  rateSlider.value = String(saved.rate);
+  rateValueEl.textContent = saved.rate.toFixed(2).replace(/\.00$/, '.0');
+}
+if (typeof saved.speak === 'boolean') speakCheckbox.checked = saved.speak;
+
+populateVoices();
+if ('speechSynthesis' in window) {
+  window.speechSynthesis.addEventListener('voiceschanged', populateVoices);
+}
+
+void initCamera();
+
+// Headless testing hook
+window.__hushLive = {
+  startCapture: () => startCapture('manual'),
+  stopCapture: () => stopCapture(),
+  confirm: (i) => confirmCandidate(i),
+  state: () => ({ status, candidates: [...candidates], captions: [...captions] }),
+};
