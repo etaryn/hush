@@ -2,6 +2,20 @@
 
 **Mouth it. Hush says it.** Hush is a lip-reading voice proxy for online meetings. If you're in a library, a quiet office or a loud cafe, you can silently mouth a sentence at your webcam. Hush reads your lips with Gemini, using the conversation so far as context, and speaks it into the meeting and adds it to a captions panel you can screen-share.
 
+## Who it's for, and why not just type?
+
+Text-to-speech from typing is 100% accurate. Hush is for the moments when typing isn't possible, comfortable or socially smooth:
+
+| Who | Why mouthing beats typing |
+|---|---|
+| **People who have lost their voice but can still move their mouth**: after a laryngectomy, on vocal-cord rest, with a tracheostomy or recovering from intubation | Mouthing is their natural channel, and many also have limited hand use (IV lines, bed-bound, ALS, stroke, spinal injury) |
+| **People whose hands and eyes are busy**: standing on a train holding a rail, carrying a baby, cooking, walking | No keyboard and no looking down. Just face the camera |
+| **Anyone who must stay silent but present**: libraries, open offices, a sleeping child, a shared room | You keep eye contact and your lips visibly move with the voice, so you stay *in* the conversation instead of typing on the side |
+
+Speed is the other promise: people mouth at speaking pace (about 150 words per minute) against about 40 for typing on a phone. Today the model's 8–11 s reading time uses up that advantage, and it shrinks as multimodal models get faster.
+
+Precedent: assistive apps already read a small fixed set of mouthed phrases for voiceless ICU patients (see `docs/RESEARCH.md`). Hush's bet is that **conversation context** lets this extend beyond fixed phrase lists. Hush is a hackathon prototype, not a medical device.
+
 ## The idea
 
 On its own, lip reading is weak. Many sounds look the same on the lips (p/b/m, f/v, t/d/n), and in our Phase 0 test Gemini read isolated phrases poorly. People who lip-read well use **context**: they know what was just said, so they already have a short list of likely replies, and the lips only have to choose between them.

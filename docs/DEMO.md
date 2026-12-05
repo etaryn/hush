@@ -10,8 +10,11 @@ Live: https://hush-phgxhbxeta-as.a.run.app · Code: https://github.com/etaryn/hu
 
 ## Script
 
-**0:00–0:15. The problem** (on camera, said out loud)
-> "You're on a train, in a library, or next to a sleeping baby, and your meeting needs an answer. You can't talk. Hush lets you mouth your words silently, and it speaks for you."
+**0:00–0:15. Who it's for** (on camera, said out loud)
+> "Some people can't speak: after throat surgery, on voice rest, or with a breathing tube. Many can't type easily either. Others just can't talk right now: on a packed train holding a rail, or next to a sleeping baby. But almost everyone can still move their lips."
+
+**Answer "why not just type?" before a judge asks** (one line, optional)
+> "Typing needs your hands and your eyes. Hush needs neither, and you stay present in the call."
 
 **0:15–0:35. How it reads you** (point at the screen)
 > "Lip reading alone is almost impossible, even for AI. We measured it: zero exact first guesses out of twelve. But people lip-read in conversations, because they know what was just asked. Hush does the same."
@@ -33,6 +36,8 @@ Live: https://hush-phgxhbxeta-as.a.run.app · Code: https://github.com/etaryn/hu
 **Name:** Hush: mouth it, Hush says it
 
 **One line:** Lip reading the way people do it: Hush listens to the conversation to know what you might say, watches your lips to know what you did say, and speaks it for you. You can see it think in a cloud of guesses around your face.
+
+**Who it's for:** people who have lost their voice but can still mouth words (after laryngectomy, on vocal rest, with a tracheostomy or recovering from intubation, often with limited hand use), people whose hands and eyes are busy, and anyone who must stay silent but present in a call. **Why not just type?** Typing needs hands and eyes and pulls you out of the conversation. Mouthing needs neither, runs at speaking pace, and keeps you visibly engaged.
 
 **What it does:** In quiet or noisy places (trains, libraries, open offices, next to a sleeping child) you often can't speak in a call. Hush transcribes what the other participants say and uses Gemini 4 Hydrogen to predict your likely replies. When you silently mouth an answer, it sends 24 frames of your lower face, the conversation and those predictions to Gemini, which returns three ranked guesses. Hush speaks the best read aloud and adds it to a shareable transcript. You just talk; the predictions stay hidden context.
 
