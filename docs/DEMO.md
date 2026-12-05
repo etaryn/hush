@@ -16,7 +16,7 @@ Live: https://hush-phgxhbxeta-as.a.run.app · Code: https://github.com/etaryn/hu
 **0:15–0:35. How it reads you** (point at the screen)
 > "Lip reading alone is almost impossible, even for AI. We measured it: zero exact first guesses out of twelve. But people lip-read in conversations, because they know what was just asked. Hush does the same."
 
-**0:35–1:25. A live meeting.** Click **▶ Start demo meeting**. A scripted colleague speaks in a different voice, and their lines appear on the left. After each line, hold SPACE, **silently mouth your reply**, and release. Hush reads your lips and says it aloud (right-hand bubble, and "Hush said" panel). The colleague then continues. Let 3–4 exchanges play:
+**0:35–1:25. A live meeting, with the thought cloud.** While the colleague talks, Hush's guesses about what you might say float around your face (the **thought cloud**). When you mouth your reply, the cloud shimmers. When the lips are read, the wrong guesses dissolve, the closest one lights up, and your sentence decodes out of the noise under your face before the voice speaks. Say once, out loud before going silent: *"Those floating guesses come from the conversation. Watch my lips pick."* Click **▶ Start demo meeting**. A scripted colleague speaks in a different voice, and their lines appear on the left. After each line, hold SPACE, **silently mouth your reply**, and release. Hush reads your lips and says it aloud (right-hand bubble, and "Hush said" panel). The colleague then continues. Let 3–4 exchanges play:
 1. "Hey, you just joined. Can you hear us okay?" → mouth **"Yes, I can hear you."**
 2. "QA signed off on the build… when do you want to release it?" → **"Let's ship it on Friday."**
 3. "Marketing still needs the final screenshots…" → **"I'll send them tonight."**
@@ -32,7 +32,7 @@ Live: https://hush-phgxhbxeta-as.a.run.app · Code: https://github.com/etaryn/hu
 
 **Name:** Hush: mouth it, Hush says it
 
-**One line:** A silent voice for meetings: mouth your words, and Gemini reads your lips in the context of the conversation and speaks for you.
+**One line:** Lip reading the way people do it: Hush listens to the conversation to know what you might say, watches your lips to know what you did say, and speaks it for you. You can see it think in a cloud of guesses around your face.
 
 **What it does:** In quiet or noisy places (trains, libraries, open offices, next to a sleeping child) you often can't speak in a call. Hush transcribes what the other participants say and uses Gemini 4 Hydrogen to predict your likely replies. When you silently mouth an answer, it sends 24 frames of your lower face, the conversation and those predictions to Gemini, which returns three ranked guesses. Hush speaks the best read aloud and adds it to a shareable transcript. You just talk; the predictions stay hidden context.
 

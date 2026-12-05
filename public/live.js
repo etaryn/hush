@@ -358,6 +358,7 @@ function startCapture(source = 'manual', initialFrames = []) {
   startedAt = performance.now();
 
   mouthBoxEl.classList.add('capturing');
+  cloudEl.classList.add('is-listening');
   holdBtn.classList.add('capturing');
   holdBtn.textContent = 'Listening...';
   recBadgeEl.hidden = false;
@@ -382,6 +383,7 @@ async function stopCapture() {
   maxTimer = null;
 
   mouthBoxEl.classList.remove('capturing');
+  cloudEl.classList.remove('is-listening');
   holdBtn.classList.remove('capturing');
   holdBtn.textContent = 'Hold to mouth';
   recBadgeEl.hidden = true;
@@ -409,6 +411,7 @@ async function sendLipreadRequest(capturedFrames) {
 
   setStatus('reading lips...', 'reading');
   renderSkeleton();
+  startDecode();
   latencyLabelEl.textContent = '';
 
   // The conversation is the context that makes lip reading work: give in-flight predictions up to 5 s to land.
@@ -466,6 +469,8 @@ async function sendLipreadRequest(capturedFrames) {
     const topConf = Number(candidates[0]?.confidence) || 0;
     const gated = !!top && topConf < devOpts.gate;
     renderDevRead(data, gated, capturedFrames);
+    if (top && !gated) resolveCloud(top);
+    else stopDecode();
     if (top && !gated) {
       confirmText(top);
       showSaid(top, data.latencyMs);
@@ -475,6 +480,7 @@ async function sendLipreadRequest(capturedFrames) {
     }
   } catch (err) {
     if (err?.name === 'AbortError' || seq !== requestSeq) return;
+    stopDecode();
     setStatus('camera ready', 'idle');
     renderIdle();
     showToast(err?.message || 'Lip-reading failed');
@@ -887,6 +893,7 @@ let predictBusy = false; // true from a new 'them' line until its predictions la
 
 function schedulePredictions() {
   predictBusy = true;
+  clearCloud();
   if (predictDebounceTimer) {
     clearTimeout(predictDebounceTimer);
     predictDebounceTimer = null;
@@ -948,6 +955,7 @@ async function fetchPredictions() {
     predictions = Array.isArray(data.predictions) ? data.predictions.slice(0, 10) : [];
     predictionScores = Array.isArray(data.predictionScores) ? data.predictionScores.slice(0, 10) : [];
     renderDevPredictions();
+    renderCloud();
     predictionsStale = false;
     renderPredictions(false);
     void prewarmPredictionVoices(predictions, seq);
@@ -1583,4 +1591,121 @@ function selectKeyframes(n, energy, k = 12) {
   }
   for (let i = 0; pick.size < k && i < n; i++) pick.add(i);
   return [...pick].sort((a, b) => a - b).slice(0, k);
+}
+
+
+// ---------------------------------------------------------------------------
+// Thought cloud: what the conversation suggests you might say floats around your face (look, don't touch).
+// When your lips are read, the guesses dissolve and your words decode out of the noise.
+// ---------------------------------------------------------------------------
+const stageEl = document.getElementById('video-stage');
+const cloudEl = document.createElement('div');
+cloudEl.className = 'thought-cloud';
+cloudEl.setAttribute('aria-hidden', 'true');
+stageEl?.appendChild(cloudEl);
+const decodeEl = document.createElement('div');
+decodeEl.className = 'decode-line';
+decodeEl.setAttribute('aria-live', 'polite');
+stageEl?.after(decodeEl);
+
+// Slots around the face and beside the mouth box (percent of the stage), most likely guesses nearest the face.
+const CLOUD_SLOTS = [
+  [36, 6], [4, 4], [68, 10], [20, 24], [56, 28], [1, 52], [72, 52], [1, 76],
+];
+let decodeTimer = null;
+let decodeTarget = '';
+
+function wordOverlap(a, b) {
+  const A = new Set(normalizeForMatch(a).split(' ').filter(Boolean));
+  const B = new Set(normalizeForMatch(b).split(' ').filter(Boolean));
+  if (!A.size || !B.size) return 0;
+  let inter = 0;
+  A.forEach((w) => { if (B.has(w)) inter += 1; });
+  return inter / Math.max(A.size, B.size);
+}
+
+function renderCloud() {
+  cloudEl.innerHTML = '';
+  cloudEl.classList.remove('is-resolved');
+  const list = predictions.slice(0, CLOUD_SLOTS.length);
+  const maxP = Math.max(0.01, ...list.map((_, i) => predictionScores[i] ?? 0));
+  list.forEach((text, i) => {
+    const w = document.createElement('span');
+    w.className = 'thought';
+    w.textContent = text;
+    const p = (predictionScores[i] ?? 0) / maxP;
+    const [x, y] = CLOUD_SLOTS[i];
+    w.style.left = `${x}%`;
+    w.style.top = `${y}%`;
+    w.style.setProperty('--s', String(0.78 + 0.42 * p));
+    w.style.setProperty('--o', String(0.55 + 0.45 * p));
+    w.style.animationDelay = `${(i * 0.37) % 2.4}s, ${i * 0.08}s`;
+    cloudEl.appendChild(w);
+  });
+}
+
+function clearCloud() {
+  cloudEl.querySelectorAll('.thought').forEach((w) => w.classList.add('drift-away'));
+}
+
+const GLYPHS = 'abcdefghijklmnopqrstuvwxyz#%&*+=?!~';
+function noise(len) {
+  let out = '';
+  for (let i = 0; i < len; i += 1) out += Math.random() < 0.18 ? ' ' : GLYPHS[Math.floor(Math.random() * GLYPHS.length)];
+  return out;
+}
+
+function startDecode() {
+  stopDecode();
+  decodeTarget = '';
+  decodeEl.classList.add('is-active');
+  decodeEl.classList.remove('is-locked');
+  const len = 18 + Math.floor(Math.random() * 8);
+  decodeTimer = setInterval(() => { decodeEl.textContent = noise(len); }, 70);
+}
+
+function stopDecode() {
+  if (decodeTimer) clearInterval(decodeTimer);
+  decodeTimer = null;
+  if (!decodeTarget) {
+    decodeEl.classList.remove('is-active');
+    decodeEl.textContent = '';
+  }
+}
+
+function resolveCloud(text) {
+  // The closest guess glows and flies to the caption; the rest dissolve.
+  let best = null;
+  let bestScore = 0.34;
+  cloudEl.querySelectorAll('.thought').forEach((w) => {
+    const sc = wordOverlap(w.textContent, text);
+    if (sc > bestScore) { bestScore = sc; best = w; }
+  });
+  cloudEl.classList.add('is-resolved');
+  cloudEl.querySelectorAll('.thought').forEach((w) => w.classList.add(w === best ? 'chosen' : 'dissolve'));
+
+  // Lock the decoded letters in from left to right.
+  if (decodeTimer) clearInterval(decodeTimer);
+  decodeTarget = text;
+  decodeEl.classList.add('is-active');
+  const start = performance.now();
+  const dur = Math.min(1100, 260 + text.length * 32);
+  decodeTimer = setInterval(() => {
+    const t = Math.min(1, (performance.now() - start) / dur);
+    const locked = Math.floor(text.length * t);
+    decodeEl.textContent = text.slice(0, locked) + noise(Math.max(0, text.length - locked));
+    if (t >= 1) {
+      clearInterval(decodeTimer);
+      decodeTimer = null;
+      decodeEl.textContent = text;
+      decodeEl.classList.add('is-locked');
+      setTimeout(() => {
+        if (decodeTarget === text) {
+          decodeTarget = '';
+          decodeEl.classList.remove('is-active', 'is-locked');
+          decodeEl.textContent = '';
+        }
+      }, 6000);
+    }
+  }, 40);
 }
